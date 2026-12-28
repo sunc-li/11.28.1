@@ -42,7 +42,8 @@ class ScreenReaderService : AccessibilityService() {
         val left: Int,
         val top: Int,
         val right: Int,
-        val bottom: Int
+        val bottom: Int,
+        val attribution: MessageAttribution.Result
     )
 
     private data class UiState(
@@ -176,13 +177,7 @@ class ScreenReaderService : AccessibilityService() {
             prefs.edit().putString("contact_display_name", contactName).apply()
         }
         val transcript = chatLines.joinToString("\n") { line ->
-            val center = (line.left + line.right) / 2
-            val side = when {
-                center < resources.displayMetrics.widthPixels * 0.46f -> "对方"
-                center > resources.displayMetrics.widthPixels * 0.54f -> "我"
-                else -> "消息方向不明"
-            }
-            "$side：${line.text}"
+            "[${line.attribution.sender.label}·置信度${line.attribution.confidence}·${line.attribution.evidence}]：${line.text}"
         }
         updateImageOpeners(transcript, uiState.imageDescriptions, prefs)
 
@@ -201,8 +196,9 @@ class ScreenReaderService : AccessibilityService() {
             sendBroadcast(Intent(ACTION_SCREEN_TEXT_UPDATED).setPackage(packageName))
             scheduleAnalysis(snapshot, prefs)
 
-            val latestIncoming = chatLines.lastOrNull { line ->
-                (line.left + line.right) / 2 < resources.displayMetrics.widthPixels * 0.46f
+            val latestIncoming = chatLines.lastOrNull {
+                it.attribution.sender == MessageAttribution.Sender.OTHER &&
+                    it.attribution.confidence >= 70
             }?.text.orEmpty()
             if (latestIncoming.isNotBlank() && latestIncoming != lastIncomingMessage) {
                 lastIncomingMessage = latestIncoming
@@ -283,7 +279,20 @@ class ScreenReaderService : AccessibilityService() {
                     val bounds = Rect()
                     runCatching { node.getBoundsInScreen(bounds) }
                     if (bounds.width() > 0 && bounds.height() > 0) {
-                        val line = ChatLine(value, bounds.left, bounds.top, bounds.right, bounds.bottom)
+                        val hintParts = mutableListOf<String>()
+                        var ancestor: AccessibilityNodeInfo? = node
+                        var ancestorDepth = 0
+                        while (ancestor != null && ancestorDepth < 5) {
+                            hintParts += ancestor.viewIdResourceName.orEmpty()
+                            hintParts += ancestor.contentDescription?.toString().orEmpty()
+                            hintParts += ancestor.className?.toString().orEmpty()
+                            ancestor = ancestor.parent
+                            ancestorDepth++
+                        }
+                        val attribution = MessageAttribution.classify(
+                            bounds.left, bounds.right, width, hintParts.joinToString(" ")
+                        )
+                        val line = ChatLine(value, bounds.left, bounds.top, bounds.right, bounds.bottom, attribution)
                         if (bounds.top < height * 0.17f && bounds.width() < width * 0.85f &&
                             value.length in 2..32 && !value.contains("\n")) {
                             headerCandidates.add(line)
