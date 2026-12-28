@@ -68,7 +68,7 @@ object DeepSeekClient {
             connection.setRequestProperty("Authorization", "Bearer $key")
             connection.setRequestProperty("Content-Type", "application/json")
             val body = JSONObject()
-                .put("model", "deepseek-chat")
+                .put("model", "deepseek-flash")
                 .put("temperature", 0.45)
                 .put("max_tokens", 1100)
                 .put("messages", JSONArray()
@@ -82,7 +82,21 @@ object DeepSeekClient {
             val stream = if (code in 200..299) connection.inputStream else connection.errorStream
             val response = stream.bufferedReader(Charsets.UTF_8).use { it.readText() }
             if (code !in 200..299) {
-                "DeepSeek 请求失败（HTTP $code）：${runCatching { JSONObject(response).optJSONObject("error")?.optString("message") }.getOrNull() ?: "请检查 API Key、余额和网络"}"
+                val error = runCatching { JSONObject(response).optJSONObject("error") }.getOrNull()
+                val message = error?.optString("message").orEmpty().ifBlank { response.take(700) }
+                val type = error?.optString("type").orEmpty()
+                val errorCode = error?.optString("code").orEmpty()
+                val requestId = connection.getHeaderField("X-Request-Id")
+                    ?: connection.getHeaderField("x-request-id")
+                val diagnosis = when (code) {
+                    401 -> "密钥认证失败：请确认使用 DeepSeek 官方平台创建的 API Key，并检查是否粘贴完整。"
+                    402 -> "账户余额不足：请确认充值到账且充值与 API Key 属于同一账户。"
+                    403 -> "访问被拒绝：这不是余额不足的标准错误。请核对 API Key 来源、账号/API访问权限及请求是否经过代理或网关；以服务端错误说明为准。"
+                    404 -> "接口或模型不存在：请检查 API 地址和模型名称。"
+                    429 -> "请求过于频繁：请稍后重试。"
+                    else -> "请根据服务端错误说明检查请求、网络和账户状态。"
+                }
+                "DeepSeek 请求失败（HTTP $code）\\n原因：$message\\n错误类型：${type.ifBlank { "未提供" }}\\n错误码：${errorCode.ifBlank { "未提供" }}\\n处理建议：$diagnosis\\n请求编号：${requestId ?: "服务端未提供"}"
             } else {
                 JSONObject(response).optJSONArray("choices")?.optJSONObject(0)
                     ?.optJSONObject("message")?.optString("content")
