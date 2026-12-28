@@ -35,7 +35,7 @@ object DeepSeekClient {
                 .put("max_tokens", 900)
                 .put("messages", JSONArray()
                     .put(JSONObject().put("role", "system").put("content",
-                        "你是中文私人聊天沟通教练。请区分可观察事实与推测，分析对话语气、可能意图、关系风险和建议行动，并给出自然、温和、轻松三种简短回复。尊重对方拒绝和边界，不要把猜测说成事实。"))
+                        "你是中文私人聊天沟通教练。请区分可观察事实与推测，分析对话语气、可能意图、关系风险和建议行动。最后必须用三行固定格式给出可复制的短回复：自然：……；温和：……；轻松：……。每行只给一条完整消息。尊重对方拒绝和边界，不要把猜测说成事实。"))
                     .put(JSONObject().put("role", "user").put("content", text.takeLast(6000))))
             connection.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
             val code = connection.responseCode
