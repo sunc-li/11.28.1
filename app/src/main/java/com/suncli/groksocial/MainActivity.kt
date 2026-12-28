@@ -3,6 +3,7 @@ package com.suncli.groksocial
 import android.content.ComponentName
 import android.content.Intent
 import android.os.Bundle
+import android.os.Build
 import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -123,13 +124,13 @@ private fun GrokSocialApp() {
                 Card(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("启用实时悬浮助手", style = MaterialTheme.typography.titleLarge)
-                        Text("请分别允许读取聊天界面文字和显示悬浮窗。Android 系统会要求你亲自在系统设置中确认。")
+                        Text("开启权限后，半透明分析面板会固定显示在其他应用上方的屏幕顶部；聊天画面仍可透过面板看见，面板外区域可以正常操作。")
                         Button(onClick = {
                             context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                         }, modifier = Modifier.fillMaxWidth()) { Text("1. 开启屏幕文字识别权限") }
                         OutlinedButton(onClick = {
                             context.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                        }, modifier = Modifier.fillMaxWidth()) { Text("2. 允许显示在其他应用上层") }
+                        }, modifier = Modifier.fillMaxWidth()) { Text("2. 允许显示在其他应用上层（必需）") }
                         Button(
                             onClick = {
                                 when {
@@ -140,18 +141,20 @@ private fun GrokSocialApp() {
                                         context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                                     }
                                     else -> {
-                                        context.startService(Intent(context, OverlayService::class.java))
-                                        status = "悬浮助手已启动，正在等待聊天消息"
+                                        val overlayIntent = Intent(context, OverlayService::class.java)
+                                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) context.startForegroundService(overlayIntent)
+                                        else context.startService(overlayIntent)
+                                        status = "半透明顶部悬浮面板已启动。切换到聊天软件即可查看。"
                                     }
                                 }
                             },
                             enabled = modelReady,
                             modifier = Modifier.fillMaxWidth()
-                        ) { Text("3. 启动悬浮实时助手") }
+                        ) { Text("3. 启动半透明顶部悬浮面板") }
                         OutlinedButton(
                             onClick = { context.stopService(Intent(context, OverlayService::class.java)); status = "悬浮助手已停止" },
                             modifier = Modifier.fillMaxWidth()
-                        ) { Text("停止悬浮助手") }
+                        ) { Text("关闭悬浮面板") }
                     }
                 }
 
