@@ -95,8 +95,18 @@ class ScreenOcrService : Service() {
                 recognizer.process(InputImage.fromBitmap(bitmap, 0))
                     .addOnSuccessListener { result ->
                         val screenWidth = resources.displayMetrics.widthPixels
-                        val directionalLines = result.textBlocks.flatMap { block ->
-                            block.lines.mapNotNull { line ->
+                        val screenHeight = resources.displayMetrics.heightPixels
+                        val allLines = result.textBlocks.flatMap { it.lines }
+                        val contactCandidate = allLines
+                            .filter { line ->
+                                val box = line.boundingBox
+                                val value = line.text.trim()
+                                box != null && box.top < screenHeight * 0.17f &&
+                                    value.length in 2..24 && value !in setOf("微信", "消息", "返回", "聊天", "通讯录", "发现", "设置")
+                            }
+                            .sortedBy { it.boundingBox?.top ?: Int.MAX_VALUE }
+                            .firstOrNull()?.text?.trim().orEmpty()
+                        val directionalLines = allLines.mapNotNull { line ->
                                 val value = line.text.trim()
                                 val bounds = line.boundingBox
                                 if (value.length < 2 || bounds == null ||
@@ -117,9 +127,11 @@ class ScreenOcrService : Service() {
                         if (text.isNotBlank() && text != lastOcrSnapshot) {
                             lastOcrSnapshot = text
                             val prefs = getSharedPreferences("local_screen_context", MODE_PRIVATE)
-                            prefs.edit().putString("latest_ocr_text", text)
+                            val edit = prefs.edit().putString("latest_ocr_text", text)
                                 .putLong("ocr_at", System.currentTimeMillis())
-                                .putString("suggestion_mode", "reply").apply()
+                                .putString("suggestion_mode", "reply")
+                            if (contactCandidate.isNotBlank()) edit.putString("contact_display_name", contactCandidate)
+                            edit.apply()
                             // OCR supplements accessibility text; only changed OCR snapshots trigger analysis.
                             val combined = listOf(
                                 "[当前聊天窗口文字]", prefs.getString("latest_text", "").orEmpty(),
