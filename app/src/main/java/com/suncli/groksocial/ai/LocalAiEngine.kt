@@ -96,6 +96,7 @@ object LocalAiEngine {
             appendLine()
             appendLine("【人设与关系推进】")
             appendLine("当前人设：${relationship.personaName}；风格：${relationship.personaStyle}")
+            appendLine("沟通目标：${relationship.personaGoal}")
             appendLine("联系人：${relationship.contactName.ifBlank { "未命名联系人" }}；阶段：${relationship.relationStage}")
             appendLine("亲近度参考：${relationship.warmthScore}/100（你手动设定的主观参考，不是对方好感概率）")
             appendLine("建议：$relationshipStageHint")
