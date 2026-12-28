@@ -44,6 +44,7 @@ private fun RelationshipCoachScreen() {
     var history by remember { mutableStateOf(RelationshipJournal.messages(context, activeContact)) }
     var journalSummary by remember { mutableStateOf(RelationshipJournal.summary(context, activeContact)) }
     var listening by remember { mutableStateOf(false) }
+    var voiceSession by remember { mutableStateOf(false) }
     var speechStatus by remember { mutableStateOf("语音对话已就绪") }
     var liveReply by remember { mutableStateOf("") }
     var speechReady by remember { mutableStateOf(false) }
@@ -93,6 +94,8 @@ private fun RelationshipCoachScreen() {
         } else speechStatus = "此设备没有可用的系统语音识别服务"
     }
 
+    val latestStartRecognition by rememberUpdatedState(startRecognition)
+
     val micPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) startRecognition() else speechStatus = "未获得麦克风权限，语音功能无法启动"
     }
@@ -112,6 +115,7 @@ private fun RelationshipCoachScreen() {
             override fun onDone(utteranceId: String?) {
                 liveReply = history.lastOrNull { it.role == "assistant" }?.text.orEmpty()
                 speechStatus = "语音回复完成"
+                if (voiceSession) (context as? ComponentActivity)?.runOnUiThread { latestStartRecognition() }
             }
             override fun onError(utteranceId: String?) {
                 speechStatus = "语音播报失败，可阅读屏幕文字"
@@ -196,15 +200,21 @@ private fun RelationshipCoachScreen() {
                 Text(speechStatus, style = MaterialTheme.typography.bodySmall)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                     Button(onClick = {
-                        if (listening) {
-                            recognizer?.stopListening()
+                        if (voiceSession) {
+                            voiceSession = false
                             listening = false
-                            speechStatus = "已停止聆听"
-                        } else if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-                            startRecognition()
-                        } else micPermission.launch(Manifest.permission.RECORD_AUDIO)
+                            recognizer?.stopListening()
+                            recognizer?.cancel()
+                            tts?.stop()
+                            speechStatus = "语音会话已结束"
+                        } else {
+                            voiceSession = true
+                            if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                                startRecognition()
+                            } else micPermission.launch(Manifest.permission.RECORD_AUDIO)
+                        }
                     }, modifier = Modifier.weight(1f)) {
-                        Text(if (listening) "停止聆听" else "🎙 语音交流")
+                        Text(if (voiceSession) "结束语音会话" else "🎙 开始语音通话")
                     }
                     OutlinedButton(onClick = {
                         tts?.stop()
