@@ -79,7 +79,7 @@ class OverlayService : Service() {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(10), dp(6), dp(10), dp(7))
             background = GradientDrawable().apply {
-                setColor(0xD92B2B34.toInt())
+                setColor(0x99303038.toInt())
                 cornerRadius = dp(16).toFloat()
                 setStroke(dp(1), 0x77FFFFFF)
             }
@@ -139,8 +139,8 @@ class OverlayService : Service() {
 
         val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY else WindowManager.LayoutParams.TYPE_PHONE
-        val initialWidth = (screenWidth * 0.86f).toInt().coerceAtMost(screenWidth - dp(16))
-        val initialHeight = dp(250).coerceAtMost((screenHeight * 0.42f).toInt())
+        val initialWidth = (screenWidth * 0.72f).toInt().coerceAtMost(screenWidth - dp(16))
+        val initialHeight = dp(200).coerceAtMost((screenHeight * 0.36f).toInt())
         expandedHeight = initialHeight
         val lp = WindowManager.LayoutParams(
             initialWidth, initialHeight, type,
