@@ -87,14 +87,15 @@ object DeepSeekClient {
         val connection = (URL("https://api.deepseek.com/chat/completions").openConnection() as HttpURLConnection)
         try {
             connection.requestMethod = "POST"
-            connection.connectTimeout = 12000
-            connection.readTimeout = 35000
+            connection.connectTimeout = 8_000
+            connection.readTimeout = 25_000
             connection.doOutput = true
             connection.setRequestProperty("Authorization", "Bearer $key")
             connection.setRequestProperty("Content-Type", "application/json")
             val body = JSONObject()
                 .put("model", "deepseek-flash")
                 .put("temperature", 0.45)
+                .put("thinking", JSONObject().put("type", "disabled"))
                 .put("max_tokens", 1100)
                 .put("messages", JSONArray()
                     .put(JSONObject().put("role", "system").put("content", systemPrompt))
