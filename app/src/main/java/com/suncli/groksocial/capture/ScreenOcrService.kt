@@ -103,7 +103,7 @@ class ScreenOcrService : Service() {
                             ).filter { it.isNotBlank() }.joinToString("\n")
                             CoroutineScope(Dispatchers.IO).launch {
                                 runCatching {
-                                    com.suncli.groksocial.ai.LocalAiEngine.analyze(this@ScreenOcrService, combined.takeLast(1800))
+                                    DeepSeekClient.analyze(this@ScreenOcrService, combined.takeLast(1800))
                                 }.onSuccess { analysis ->
                                     prefs.edit().putString("latest_analysis", analysis).apply()
                                 }
