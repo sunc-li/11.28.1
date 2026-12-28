@@ -33,6 +33,8 @@ class ScreenReaderService : AccessibilityService() {
     private var lastDraft = ""
     private var lastFocusState = false
     private var lastIncomingMessage = ""
+    private var analysisGeneration = 0
+    private var idleGeneration = 0
     private var destroyed = false
 
     private data class ChatLine(
@@ -79,6 +81,7 @@ class ScreenReaderService : AccessibilityService() {
                 .putString("suggestion_mode", "idle")
                 .putString("idle_openers", "正在结合刚才的聊天内容生成自然的延续话题…").apply()
             sendBroadcast(Intent(ACTION_ANALYSIS_UPDATED).setPackage(packageName))
+            val generation = ++idleGeneration
             idleJob?.cancel()
             idleJob = serviceScope.launch {
                 val result = runCatching {
@@ -89,6 +92,7 @@ class ScreenReaderService : AccessibilityService() {
                 val safeResult = if (result.startsWith("DeepSeek 请求失败")) {
                     LocalAiEngine.suggestIdle(this@ScreenReaderService, contextText)
                 } else result
+                if (generation != idleGeneration) return@launch
                 prefs.edit().putString("idle_openers", safeResult)
                     .putLong("idle_openers_at", System.currentTimeMillis()).apply()
                 sendBroadcast(Intent(ACTION_ANALYSIS_UPDATED).setPackage(packageName))
@@ -148,6 +152,11 @@ class ScreenReaderService : AccessibilityService() {
                 .putString("source_package", sourcePackage)
                 .putString("suggestion_mode", "reply")
                 .putString("capture_state", "已切换聊天应用，正在读取当前窗口").apply()
+            analysisGeneration++
+            idleGeneration++
+            analysisJob?.cancel()
+            idleJob?.cancel()
+            mainHandler.removeCallbacks(idleCheck)
         }
 
         val uiState = inspectUi(root)
@@ -156,6 +165,8 @@ class ScreenReaderService : AccessibilityService() {
             lastDraft = uiState.inputText
             if (lastDraft.isNotBlank()) {
                 mainHandler.removeCallbacks(idleCheck)
+                idleGeneration++
+                idleJob?.cancel()
                 prefs.edit().putString("idle_openers", "").apply()
             }
         }
@@ -198,6 +209,8 @@ class ScreenReaderService : AccessibilityService() {
                 prefs.edit().putString("last_incoming_message", latestIncoming)
                     .putLong("last_incoming_at", System.currentTimeMillis())
                     .putString("idle_shown_for", "").apply()
+                idleGeneration++
+                idleJob?.cancel()
                 mainHandler.removeCallbacks(idleCheck)
                 mainHandler.postDelayed(idleCheck, 10_000L)
             }
@@ -218,7 +231,10 @@ class ScreenReaderService : AccessibilityService() {
         prefs: android.content.SharedPreferences
     ) {
         if (snapshot.isBlank()) return
+        val generation = ++analysisGeneration
         analysisJob?.cancel()
+        prefs.edit().putString("latest_analysis", "")
+            .putString("suggestion_mode", "reply").apply()
         analysisJob = serviceScope.launch {
             delay(450L)
             prefs.edit().putString("latest_analysis", "")
@@ -237,6 +253,7 @@ class ScreenReaderService : AccessibilityService() {
                 runCatching { LocalAiEngine.analyze(this@ScreenReaderService, combinedContext) }
                     .getOrElse { "当前聊天分析失败：${error.message ?: "请检查识别权限和网络"}" }
             }
+            if (generation != analysisGeneration) return@launch
             prefs.edit().putString("latest_analysis", result)
                 .putString("suggestion_mode", "reply")
                 .putLong("analysis_at", System.currentTimeMillis()).apply()
@@ -384,6 +401,8 @@ class ScreenReaderService : AccessibilityService() {
 
     override fun onDestroy() {
         destroyed = true
+        analysisGeneration++
+        idleGeneration++
         mainHandler.removeCallbacks(pollWindow)
         mainHandler.removeCallbacks(idleCheck)
         if (activeInstance === this) activeInstance = null
