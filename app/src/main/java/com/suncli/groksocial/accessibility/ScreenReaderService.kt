@@ -226,7 +226,7 @@ class ScreenReaderService : AccessibilityService() {
             for (i in 0 until node.childCount) find(node.getChild(i), depth + 1)
         }
         find(root, 0)
-        val target = nodes.firstOrNull { it.isFocused } ?: nodes.firstOrNull { it.isAccessibilityFocused } ?: nodes.firstOrNull()
+        val target = nodes.firstOrNull { it.isFocused } ?: nodes.firstOrNull { it.isAccessibilityFocused } ?: nodes.lastOrNull()
             ?: return false
         return runCatching {
             val args = Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text) }
