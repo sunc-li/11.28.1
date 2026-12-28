@@ -448,6 +448,8 @@ class ScreenReaderService : AccessibilityService() {
         analysisJob?.cancel()
         idleJob?.cancel()
         serviceScope.cancel()
+        getSharedPreferences("local_screen_context", MODE_PRIVATE).edit()
+            .putBoolean("compose_active", false).putLong("compose_active_at", 0L).apply()
         super.onDestroy()
     }
 
