@@ -15,4 +15,4 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "GrokSocialAssistant"
-include(":app")
+include(":app", ":core:feature-api")
