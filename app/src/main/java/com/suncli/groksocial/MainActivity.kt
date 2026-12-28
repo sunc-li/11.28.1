@@ -31,6 +31,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
+import androidx.compose.material3.Slider
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -49,6 +50,7 @@ import com.suncli.groksocial.capture.ScreenOcrService
 import com.suncli.groksocial.capture.LiveSpeechService
 import com.suncli.groksocial.ai.LocalAiEngine
 import com.suncli.groksocial.ai.DeepSeekSettings
+import com.suncli.groksocial.ai.RelationshipProfile
 import com.suncli.groksocial.overlay.OverlayService
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
@@ -143,6 +145,8 @@ private fun GrokSocialApp() {
                         Text(status, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
+
+                RelationshipProfileCard()
 
                 Card(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
