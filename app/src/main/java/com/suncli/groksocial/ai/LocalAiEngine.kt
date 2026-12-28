@@ -2,136 +2,222 @@ package com.suncli.groksocial.ai
 
 import android.content.Context
 
-/** Offline-first fallback; never pretends to be a language model. */
+/**
+ * Offline-first social reasoning. This is a deterministic on-device analyzer,
+ * not a bundled generative LLM. It never uses the network or DeepSeek.
+ */
 object LocalAiEngine {
     fun isModelReady(context: Context): Boolean = true
-
     suspend fun ensureModel(context: Context, onProgress: (Long, Long) -> Unit = { _, _ -> }) {
         onProgress(1L, 1L)
     }
 
+    private data class Message(val sender: String, val text: String)
+    private enum class Intent {
+        BOUNDARY, DISTRESSED, BUSY, INVITATION, COMPLIMENT, TEASING,
+        QUESTION, PERSONAL_SHARE, DRY, NEUTRAL
+    }
+
+    private fun parse(raw: String): List<Message> = raw.lines().mapNotNull { line ->
+        val value = line.trim()
+        val pair = when {
+            value.startsWith("对方：") -> "对方：" to "对方"
+            value.startsWith("对方:") -> "对方:" to "对方"
+            value.startsWith("我：") -> "我：" to "我"
+            value.startsWith("我:") -> "我:" to "我"
+            value.startsWith("未知：") -> "未知：" to "未知"
+            value.startsWith("未知:") -> "未知:" to "未知"
+            else -> return@mapNotNull null
+        }
+        value.removePrefix(pair.first).trim().takeIf { it.isNotBlank() }?.let { Message(pair.second, it) }
+    }.takeLast(60)
+
+    private fun has(text: String, words: List<String>) = words.any { text.contains(it, true) }
+
+    private fun intent(text: String): Intent = when {
+        has(text, listOf("别联系", "不要联系", "不想聊", "不舒服", "拒绝", "停止", "别这样", "不喜欢这样", "别烦我", "不用再找我")) -> Intent.BOUNDARY
+        has(text, listOf("难过", "崩溃", "委屈", "压力好大", "好累", "心情不好", "想哭", "烦死了", "受不了了")) -> Intent.DISTRESSED
+        has(text, listOf("对不起", "不好意思", "抱歉", "刚才在忙", "刚下班", "刚看到", "最近太忙", "没来得及回")) -> Intent.BUSY
+        has(text, listOf("一起去", "约吗", "有空吗", "出来吗", "哪天见", "要不要去", "请你吃", "一起吃饭")) -> Intent.INVITATION
+        has(text, listOf("你好看", "帅", "可爱", "喜欢你", "想你", "有魅力", "你真好", "好喜欢")) -> Intent.COMPLIMENT
+        has(text, listOf("哈哈", "笑死", "逗你", "开玩笑", "真能贫", "嘴真甜", "😂", "🤣")) -> Intent.TEASING
+        text.endsWith("?") || text.endsWith("？") || has(text, listOf("吗", "怎么", "为什么", "哪儿", "哪里", "什么", "几点", "谁呀", "干嘛呢")) -> Intent.QUESTION
+        text.length >= 12 && has(text, listOf("今天", "刚刚", "后来", "因为", "我觉得", "我以前", "我最近", "跟朋友", "工作上", "家里")) -> Intent.PERSONAL_SHARE
+        text.length <= 3 || has(text, listOf("哦", "嗯", "好吧", "随便", "还行", "知道了")) -> Intent.DRY
+        else -> Intent.NEUTRAL
+    }
+
+    private fun topic(text: String) = text.replace(Regex("\\s+"), " ")
+        .trim().trim('，', '。', '！', '？', '?', '!', '…').take(36)
+
     suspend fun analyze(context: Context, chatContext: String): String {
-        val lines = chatContext.lines().map { it.trim() }.filter { it.isNotBlank() }.takeLast(50)
-        require(lines.isNotEmpty()) { "没有识别到可分析的聊天文字" }
-        fun messageOf(line: String, label: String) =
-            line.removePrefix("$label：").removePrefix("$label:").trim()
+        val messages = parse(chatContext)
+        val others = messages.filter { it.sender == "对方" }
+        val mine = messages.filter { it.sender == "我" }
+        val unknown = messages.filter { it.sender == "未知" }
+        val profile = RelationshipProfile.load(context)
+        val latest = others.lastOrNull()?.text.orEmpty()
 
-        val opponentLines = lines.filter { it.startsWith("对方：") || it.startsWith("对方:") }
-            .map { messageOf(it, "对方") }.filter { it.isNotBlank() }
-        val ownLines = lines.filter { it.startsWith("我：") || it.startsWith("我:") }
-        val unknownLines = lines.filter { it.startsWith("未知：") || it.startsWith("未知:") }
-        val relationship = RelationshipProfile.load(context)
-
-        if (opponentLines.isEmpty()) {
-            val uncertainLatest = unknownLines.lastOrNull()
-                ?.removePrefix("未知：")?.removePrefix("未知:")?.trim().orEmpty()
+        if (latest.isBlank()) {
+            val uncertain = unknown.lastOrNull()?.text.orEmpty()
             return buildString {
-                appendLine("【黄毛军师 · 归属待确认】")
-                if (uncertainLatest.isNotBlank()) {
-                    appendLine("局势判断：识别到了聊天文字，但暂时无法确认最后一句是不是对方发的，所以不对对方态度下定论。")
-                    appendLine("节奏建议：先核对这句消息的发送者；如果确实是对方发的，可以用轻松、不冒进的方式接住。")
-                    appendLine("首选回复：这句我有点好奇，你当时是怎么想的？")
-                    appendLine("轻松备选：等一下，你这句话好像还有后半段，展开讲讲。")
-                    appendLine("直接备选：我想听听你的真实想法，不用跟我客气。")
-                    appendLine("一句话拆解：先给你可参考的接法，但必须先确认消息归属，避免把你自己发的话当成对方发言。")
-                    appendLine("待确认原文：${uncertainLatest.take(180)}")
+                appendLine("【Grok Social · 本地军师】")
+                appendLine("分析模式：本地运行 · 未调用 DeepSeek · 不产生云端 Token 费用")
+                appendLine("识别结果：聊天区域有文字，但最新发言暂时无法可靠归属。")
+                if (uncertain.isNotBlank()) {
+                    appendLine("待确认原文：${uncertain.take(120)}")
+                    appendLine("临时建议：先核对是不是对方发的；如果是，可以回：「你这句话我有点好奇，具体怎么回事？」")
                 } else {
-                    appendLine("当前没有可靠识别到明确标记为「对方」的发言。")
-                    appendLine("我不会把你自己发的话误当成对方态度，也不会凭空编一条回复。")
-                    appendLine("建议：请核对消息归属，或手动提供对方最后一句原话。")
+                    appendLine("建议：请确认无障碍读取或截图识别是否开启。")
                 }
-                if (unknownLines.isNotEmpty()) appendLine("有 ${unknownLines.size} 条消息的发送者仍未确认。")
-                if (ownLines.isNotEmpty()) appendLine("已识别到你自己的发言 ${ownLines.size} 条，这些不会用于推断对方态度。")
-                appendLine("当前为离线规则版。开启 DeepSeek 后，仍须满足输入框聚焦、键盘可见等条件才会请求云端。")
+                appendLine("不会把你自己的话误判成对方发言；归属不确定时明确提示。")
             }
         }
 
-        val latest = opponentLines.last()
-        val allOpponent = opponentLines.joinToString(" ")
-        val boundary = listOf("别联系", "不要联系", "不想聊", "不舒服", "拒绝", "停止", "别这样", "不喜欢这样")
-            .any { it in allOpponent }
-        val tense = listOf("生气", "烦", "别烦我", "算了", "无语", "不想说", "随便").any { it in latest }
-        val playful = listOf("哈哈", "😂", "🤣", "笑死", "有意思", "逗你", "开玩笑").any { it in latest }
-        val positive = listOf("想你", "喜欢你", "想见你", "一起去", "亲爱的", "宝贝", "😘", "❤️", "😍").any { it in latest }
-        val question = listOf("？", "?", "吗", "怎么", "为什么", "哪儿", "哪里", "什么").any { it in latest }
+        val recent = others.takeLast(5)
+        val kind = intent(latest)
+        val boundary = recent.any { intent(it.text) == Intent.BOUNDARY }
+        val dryCount = recent.count { intent(it.text) == Intent.DRY }
+        val early = profile.warmthScore < 30 ||
+            profile.relationStage.contains("初识") || profile.relationStage.contains("刚认识")
+        val reciprocity = when {
+            others.isEmpty() -> "对方消息样本不足"
+            mine.isEmpty() -> "目前只看到对方发言，暂不能判断投入是否对等"
+            others.size >= mine.size + 3 -> "对方近期发言较多，观察对方是否也主动提问和延展"
+            mine.size >= others.size + 3 -> "你近期投入明显更多，建议放慢一点，给对方主动回应的空间"
+            else -> "双方近期都有发言，互动投入暂时相对均衡"
+        }
 
-        val assessment = when {
-            boundary -> "对方出现了边界或不适表达。不要把它当成欲擒故纵，也不要继续试探。"
-            tense -> "最近一句带有烦躁或降温信号。先收住，不急着解释、争辩或索取回应。"
-            playful -> "最近一句有轻松、玩笑的成分，可以顺着气氛接梗，但别突然把暧昧强度拉满。"
-            positive -> "最近一句出现亲近表达，可以自然接住好意；单凭这一句还不能判断关系承诺。"
-            question -> "对方在向你抛问题。先正面回答，再补一点自己的细节，别只用反问把球踢回去。"
-            else -> "目前更适合沿着对方刚说的具体内容往下聊，不需要刻意表演高情商。"
+        val assessment: String
+        val rhythm: String
+        val best: String
+        val playful: String
+        val direct: String
+        val reason: String
+
+        when {
+            boundary -> {
+                assessment = "对方近期明确表达边界或不适，不应把它当成欲擒故纵。"
+                rhythm = "暂停推进，简短尊重对方意思，不再追问。"
+                best = "明白，我尊重你的意思，先不打扰了。"
+                playful = ""; direct = ""
+                reason = "及时收住比任何话术都重要。"
+            }
+            dryCount >= 3 -> {
+                assessment = "最近连续出现简短回应，互动热度偏低；原因不能仅凭文字确定。"
+                rhythm = "放松一点，不连环提问，把主动权交还给对方。"
+                best = "哈哈，行，那你先忙你的。等你有空、有想聊的再来找我。"
+                playful = "好，那我先撤，不霸占你的消息列表了。"
+                direct = "感觉你现在可能不太方便聊，咱们改天再说。"
+                reason = "不抱怨、不追问，也不靠冷暴力换关注。"
+            }
+            kind == Intent.DISTRESSED -> {
+                assessment = "对方正在表达负面情绪，当前更需要被听见，而不是被调情或说教。"
+                rhythm = "先接住情绪，给对方讲下去的空间。"
+                best = "听起来你今天真挺不容易的。想吐槽就跟我说说，我先听着。"
+                playful = ""; direct = "如果你愿意，可以跟我讲讲最让你烦的那一件事。"
+                reason = "先理解情绪，再看对方是否需要建议。"
+            }
+            kind == Intent.BUSY -> {
+                assessment = "对方在解释迟回或表达忙碌，没必要把它升级成关系考验。"
+                rhythm = "轻松接住，之后看对方是否主动把话题接回来。"
+                best = "没事，你先忙。等你喘口气了再聊，别一边赶事情一边回我。"
+                playful = "准你先去忙，忙完记得回来交代一下今天的故事。"
+                direct = "理解，等你方便的时候我们再好好聊。"
+                reason = "给空间但不卑微，不用阴阳怪气惩罚对方。"
+            }
+            kind == Intent.INVITATION -> {
+                assessment = "对方提到了共同活动或见面，是可以具体化的互动机会。"
+                rhythm = "顺势推进，把模糊邀约落到时间和活动。"
+                best = "可以啊，我愿意。你比较想哪天？我们挑个都舒服的时间。"
+                playful = if (early) "听起来不错，选地方这件事我可是有要求的。" else "可以，看来这次得认真安排一下了。"
+                direct = "我想见你。你这周哪天比较方便？"
+                reason = "表达兴趣，再给出可执行的下一步。"
+            }
+            kind == Intent.COMPLIMENT -> {
+                assessment = "对方给出了正向评价或亲近表达，可以自然接住，不必自贬或急着加码。"
+                rhythm = "回应一点自己的态度，保持轻松。"
+                best = "你这么说我还挺开心的，看来今天这聊天没白聊。"
+                playful = "你这夸法有点熟练啊，我先收下，回头再验验真假。"
+                direct = "我也挺喜欢跟你相处的，跟你聊天很舒服。"
+                reason = "自然接纳好意，同时表达自己的感受。"
+            }
+            kind == Intent.TEASING -> {
+                assessment = "对方的表达带有玩笑或调侃色彩，可以轻轻接梗。"
+                rhythm = "顺势聊，保持同等强度，不突然升级成油腻情话。"
+                best = if (early) "你还挺会接话的，差点让我不知道怎么反击了。" else "你先别得意，我这是让着你，不然你更接不住。"
+                playful = "行，今天算你赢一回，下次我可要认真了。"
+                direct = "跟你这样聊天还挺有意思的，我喜欢这种轻松劲儿。"
+                reason = "用轻微反差延续气氛，让互动像接球而不是背台词。"
+            }
+            kind == Intent.QUESTION -> {
+                assessment = "对方主动抛出了问题，是一个可以延展的入口。"
+                rhythm = "先正面回答，再补真实细节；不要只用反问把球踢回去。"
+                best = "我认真回答你。你怎么会突然想到问这个？"
+                playful = if (early) "这问题问得挺突然啊，是在做背景调查吗？" else "怎么，开始认真研究我了？"
+                direct = "我愿意认真回答你，也想多了解你为什么在意这个。"
+                reason = "先回答对方，再自然打开下一层话题；不要编造用户的个人事实。"
+            }
+            kind == Intent.PERSONAL_SHARE -> {
+                val subject = topic(latest)
+                assessment = "对方分享了自己的经历或日常细节，这是比泛泛寒暄更好的连接点。"
+                rhythm = "回应具体细节，再问一个有内容的问题，不连续盘问。"
+                best = "你刚说「$subject」这段我还挺想听细一点，后来怎么样了？"
+                playful = "等等，你这个故事感觉还有隐藏剧情，后续呢？"
+                direct = "谢谢你愿意跟我分享这些，我想多了解你真实的生活。"
+                reason = "抓住对方自己提供的细节，让对方感觉你真的在听。"
+            }
+            kind == Intent.DRY -> {
+                assessment = "对方最近一句比较简短，可能只是忙、累或暂时没话题，不能直接断言没兴趣。"
+                rhythm = "降低提问压力，留一个轻松出口，不马上连发消息。"
+                best = "好，那你先忙你的。等有空再聊，不用赶着回我。"
+                playful = "收到，我先不占用你的脑容量了。"
+                direct = "感觉你现在可能不太方便聊，我们晚点再说。"
+                reason = "给空间并观察后续是否主动回流，不把短回复直接当拒绝。"
+            }
+            else -> {
+                val subject = topic(latest)
+                assessment = "对方最近在聊「$subject」。目前证据不足以判断强烈好感或拒绝。"
+                rhythm = "顺势聊，接住细节，加入一点自己的态度，再给对方容易回答的入口。"
+                best = "你这句我有点好奇，具体是怎么回事？我想听听后面的版本。"
+                playful = "你先别只说一半啊，我这好奇心已经被你勾起来了。"
+                direct = "我对你说的这个挺感兴趣，愿意再多听你讲讲。"
+                reason = "用具体好奇代替查户口式提问，给聊天自然延展空间。"
+            }
         }
-        val best = when {
-            boundary -> "明白，我尊重你的意思，先不打扰了。"
-            tense -> "好，我先不跟你争这个。等你想聊的时候再说。"
-            playful -> "你这话说得，我都不知道该先反驳还是先笑了。"
-            positive -> "你这么说我还挺开心的，跟你聊天确实挺轻松。"
-            question -> "这个我认真回答你。不过我也有点好奇，你怎么突然想到问这个？"
-            else -> "你这句我有点好奇，展开讲讲？我想听听你后面怎么说。"
-        }
-        val playfulAlt = when {
-            boundary || tense -> "这时候不建议再加俏皮话，先给对方空间。"
-            playful -> "你先别笑得这么得意，我可还没认输呢。"
-            positive -> "你这句有点犯规啊，我都不知道该怎么接了。"
-            else -> "你先把故事讲完整，我感觉后面应该还有料。"
-        }
-        val directAlt = when {
-            boundary || tense -> "我尊重你的感受，先停在这里。"
-            positive -> "我也愿意多了解你，咱们按舒服的节奏来。"
-            else -> "我挺愿意继续了解你的，咱们自然点聊。"
-        }
-        val stageHint = when {
-            boundary || tense -> "暂停推进，尊重边界，不连续追问。"
-            relationship.warmthScore < 25 -> "初步了解阶段：轻松交流，少用过度亲密的称呼。"
-            relationship.warmthScore < 50 -> "已有一些互动：观察双方是否都会主动分享和提问。"
-            relationship.warmthScore < 75 -> "可以小幅增加个人分享，或提出低压力的共同活动。"
-            else -> "可以更明确表达兴趣或提出具体邀约，但仍给对方选择空间。"
+
+        val stageAdvice = when {
+            boundary -> "停止推进，尊重明确边界。"
+            profile.warmthScore < 25 -> "初识阶段：避免过度亲密称呼，优先建立舒适感。"
+            profile.warmthScore < 50 -> "熟悉建立阶段：观察双方是否都会主动分享和发起话题。"
+            profile.warmthScore < 75 -> "互动升温阶段：可以提出低压力的共同活动。"
+            else -> "关系较熟阶段：可以更直接表达兴趣，但不替对方做决定。"
         }
 
         return buildString {
-            appendLine("【黄毛军师 · 本机轻量版】")
+            appendLine("【Grok Social · 本地军师】")
+            appendLine("分析模式：完全本地运行 · 未调用 DeepSeek · 不产生云端 Token 费用")
             appendLine("局势判断：$assessment")
-            appendLine("节奏建议：" + when {
-                boundary -> "暂停联系，先尊重对方边界。"
-                tense -> "放松一点，停止追问和解释。"
-                playful || positive -> "顺势聊，可以轻轻推进，不要用力过猛。"
-                else -> "顺着话题聊，先把内容接住。"
-            })
+            appendLine("节奏建议：$rhythm")
             appendLine("首选回复：$best")
-            appendLine("轻松备选：$playfulAlt")
-            appendLine("直接备选：$directAlt")
+            if (playful.isNotBlank()) appendLine("轻松备选：$playful")
+            if (direct.isNotBlank()) appendLine("直接备选：$direct")
+            appendLine("一句话拆解：$reason")
             appendLine()
-            appendLine("一句话拆解：" + if (boundary || tense) "这轮重点不是挽回气氛，而是让对方感到边界被尊重。" else "有吸引力不等于耍套路，关键是接住对方的话，再自然表达自己的态度。")
-            appendLine()
-            appendLine("当前人设：${relationship.personaName}；表达风格：${relationship.personaStyle}")
-            appendLine("沟通目标：${relationship.personaGoal}")
-            appendLine("联系人：${relationship.contactName.ifBlank { "未命名联系人" }}；关系阶段：${relationship.relationStage}")
-            appendLine("亲近度参考：${relationship.warmthScore}/100（仅为你手动设定的主观参考，不是对方好感概率）")
-            appendLine("关系节奏提示：$stageHint")
-            appendLine("关系档案摘要：")
-            appendLine(RelationshipJournal.summary(context, relationship.contactName))
-            if (relationship.contactNotes.isNotBlank()) appendLine("联系人备注：${relationship.contactNotes.take(220)}")
-            appendLine()
-            appendLine("识别说明：本次只使用明确标记为「对方」的消息；${unknownLines.size} 条未知归属消息未用于判断。")
-            appendLine("能力说明：这是离线规则版，无法像大模型一样真正理解复杂上下文。若要更贴合语境的临场表达，请主动开启 DeepSeek；云端请求仍受输入框聚焦和键盘可见的限制。")
+            appendLine("互动投入：$reciprocity")
+            appendLine("关系阶段：${profile.relationStage}；$stageAdvice")
+            appendLine("联系人：${profile.contactName.ifBlank { "未命名联系人" }}；人设：${profile.personaName} · ${profile.personaStyle}")
+            appendLine("识别统计：对方 ${others.size} 条 · 我 ${mine.size} 条 · 未知 ${unknown.size} 条")
+            appendLine("归属原则：仅将明确标注为「对方」的消息用于对方态度判断；未知消息不猜测。")
+            appendLine("本地能力：文字识别后进行意图、情绪、互动投入、关系阶段和回复策略分析。复杂隐喻和深层多轮推理仍弱于云端大模型。")
         }
     }
 
     fun suggestIdle(context: Context, chatContext: String): String {
-        val lines = chatContext.lines().map { it.trim() }.filter { it.isNotBlank() }
-        val latestOtherLine = lines.lastOrNull { it.startsWith("对方：") || it.startsWith("对方:") }
-        val latestOther = latestOtherLine?.let {
-            it.substringAfter(if (it.startsWith("对方：")) "：" else ":").trim()
-        }?.takeIf { it.isNotBlank() }
-        if (latestOther.isNullOrBlank()) {
-            return "分析：没有可靠识别到对方最近发言，先不要凭空编造话题。\n建议：不必为了维持聊天而硬找话题，等有真实内容再自然开启。"
-        }
-        val topic = latestOther.replace(Regex("\\s+"), " ").take(28).trimEnd('，', '。', '？', '?')
-        val boundary = listOf("别联系", "不想聊", "不要", "不舒服", "拒绝", "停止").any { it in latestOther }
-        if (boundary) return "分析：对方最近表达了边界或不适。\n建议：先停止主动联系，给对方空间。"
-        return "分析：对方刚才提到「$topic」。如果确实还有自然的后续，再顺着这个细节聊；不必为了刷存在感而发消息。\n建议：等一个真实、具体的分享点，比硬凑开场更自然。"
+        val latest = parse(chatContext).lastOrNull { it.sender == "对方" }?.text.orEmpty()
+        if (latest.isBlank()) return "分析：没有可靠识别到对方最近发言。\n建议：不必为了维持聊天而硬找话题，等有真实内容再自然开启。"
+        if (intent(latest) == Intent.BOUNDARY) return "分析：对方最近表达了明确边界或不适。\n建议：停止主动联系，给对方空间。"
+        return "分析：对方最近提到「${topic(latest)}」。\n建议：如果你有真实相关经历，可以分享一件具体小事；不必为了刷存在感而硬发消息。"
     }
 
     fun close() = Unit
