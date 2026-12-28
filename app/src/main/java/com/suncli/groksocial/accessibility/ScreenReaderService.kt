@@ -243,34 +243,78 @@ class ScreenReaderService : AccessibilityService() {
         snapshot: String,
         prefs: android.content.SharedPreferences
     ) {
-        if (snapshot.isBlank() || !getSharedPreferences("local_screen_context", MODE_PRIVATE).getBoolean("compose_active", false)) return
+        if (snapshot.isBlank() || !prefs.getBoolean("compose_active", false)) return
         val generation = ++analysisGeneration
         analysisJob?.cancel()
-        prefs.edit().putString("latest_analysis", "")
-            .putString("suggestion_mode", "reply").apply()
+        prefs.edit()
+            .putString("suggestion_mode", "reply")
+            .putString("analysis_state", "queued")
+            .putLong("analysis_started_at", System.currentTimeMillis())
+            .apply()
         analysisJob = serviceScope.launch {
-            delay(450L)
-            prefs.edit().putString("latest_analysis", "")
-                .putString("suggestion_mode", "reply").apply()
-            sendBroadcast(Intent(ACTION_ANALYSIS_UPDATED).setPackage(packageName))
-            RelationshipProfile.recordInteractionEvidence(this@ScreenReaderService, snapshot)
-            if (!prefs.getBoolean("compose_active", false)) return@launch
+            delay(350L)
+            if (generation != analysisGeneration) return@launch
+            if (!prefs.getBoolean("compose_active", false)) {
+                prefs.edit().putString("analysis_state", "paused").apply()
+                return@launch
+            }
+
             val combinedContext = listOf(
                 "[当前聊天窗口文字，按本地消息归属规则标注说话人]",
                 snapshot,
                 "[补充OCR文字]",
                 prefs.getString("latest_ocr_text", "").orEmpty()
-            ).filter { it.isNotBlank() }.joinToString("\n")
-            val result = runCatching {
-                DeepSeekClient.analyze(this@ScreenReaderService, combinedContext.takeLast(9000), "reply")
+            ).filter { it.isNotBlank() }.joinToString("\n").takeLast(9000)
+
+            // Always put a local answer on screen first. A slow or failed cloud request
+            // must never leave the panel empty or stuck on "analyzing".
+            val localFallback = runCatching {
+                LocalAiEngine.analyze(this@ScreenReaderService, combinedContext)
             }.getOrElse { error ->
-                runCatching { LocalAiEngine.analyze(this@ScreenReaderService, combinedContext) }
-                    .getOrElse { "当前聊天分析失败：${error.message ?: "请检查识别权限和网络"}" }
+                "本机分析暂不可用：${error.message ?: "未识别到可用聊天内容"}\n" +
+                    "建议：请确认聊天文字已读取，并核对消息发送者归属。"
             }
             if (generation != analysisGeneration) return@launch
-            prefs.edit().putString("latest_analysis", result)
-                .putString("suggestion_mode", "reply")
-                .putLong("analysis_at", System.currentTimeMillis()).apply()
+            prefs.edit()
+                .putString("latest_analysis", localFallback)
+                .putString("analysis_state", "local_ready")
+                .putLong("analysis_at", System.currentTimeMillis())
+                .apply()
+            sendBroadcast(Intent(ACTION_ANALYSIS_UPDATED).setPackage(packageName))
+
+            RelationshipProfile.recordInteractionEvidence(this@ScreenReaderService, snapshot)
+            if (!prefs.getBoolean("compose_active", false) ||
+                !prefs.getBoolean("deepseek_enabled", false)) {
+                prefs.edit().putString("analysis_state", "complete_local").apply()
+                return@launch
+            }
+
+            prefs.edit().putString("analysis_state", "cloud_pending").apply()
+            val cloudResult = runCatching {
+                DeepSeekClient.analyze(this@ScreenReaderService, combinedContext, "reply")
+            }
+            if (generation != analysisGeneration) return@launch
+
+            val finalResult = cloudResult.fold(
+                onSuccess = { response ->
+                    val failed = response.startsWith("DeepSeek 请求失败") ||
+                        response.contains("没有可用的 API Key") ||
+                        response.contains("返回了空结果")
+                    if (failed) {
+                        "$localFallback\n\n【云端分析未成功】\n$response"
+                    } else response
+                },
+                onFailure = { error ->
+                    "$localFallback\n\n【云端分析未成功】\n" +
+                        "原因：${error.message ?: error.javaClass.simpleName}\n" +
+                        "本机建议仍可使用；请检查网络和 DeepSeek API Key。"
+                }
+            )
+            prefs.edit()
+                .putString("latest_analysis", finalResult)
+                .putString("analysis_state", if (finalResult == localFallback) "complete_local" else "complete")
+                .putLong("analysis_at", System.currentTimeMillis())
+                .apply()
             sendBroadcast(Intent(ACTION_ANALYSIS_UPDATED).setPackage(packageName))
         }
     }
