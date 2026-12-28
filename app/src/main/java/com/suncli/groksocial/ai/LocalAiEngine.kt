@@ -109,7 +109,7 @@ object LocalAiEngine {
         activeEngine.createConversation(config).use { conversation ->
             conversation.sendMessage(
                 "请分析以下最近聊天内容，先简要说明语气和关注点，再给出推荐回复：\n\n$chatContext"
-            ).text.trim().ifBlank { "暂时无法生成建议，请稍后再试。" }
+            ).trim().ifBlank { "暂时无法生成建议，请稍后再试。" }
         }
     }
 
