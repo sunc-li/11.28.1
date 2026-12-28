@@ -248,8 +248,6 @@ class ScreenReaderService : AccessibilityService() {
         super.onDestroy()
     }
 
-    override fun onBind(intent: Intent?) = null
-
     companion object {
         const val ACTION_SCREEN_TEXT_UPDATED = "com.suncli.groksocial.SCREEN_TEXT_UPDATED"
         const val ACTION_ANALYSIS_UPDATED = "com.suncli.groksocial.ANALYSIS_UPDATED"
