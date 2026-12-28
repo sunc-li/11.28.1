@@ -67,6 +67,7 @@ private fun GrokSocialApp() {
     var status by remember { mutableStateOf("本机规则分析已就绪（非大模型）") }
     var analysis by remember { mutableStateOf("") }
     var screenText by remember { mutableStateOf("") }
+    var ocrText by remember { mutableStateOf("") }
     var captureState by remember { mutableStateOf("尚未检测") }
     var ocrState by remember { mutableStateOf("尚未启动") }
     var overlayState by remember { mutableStateOf("尚未启动") }
@@ -97,6 +98,7 @@ private fun GrokSocialApp() {
         val prefs = context.getSharedPreferences("local_screen_context", 0)
         analysis = prefs.getString("latest_analysis", "").orEmpty()
         screenText = prefs.getString("latest_text", "").orEmpty()
+        ocrText = prefs.getString("latest_ocr_text", "").orEmpty()
         captureState = prefs.getString("capture_state", "无障碍服务尚未报告状态").orEmpty()
         ocrState = prefs.getString("ocr_state", "屏幕 OCR 尚未启动").orEmpty()
         overlayState = prefs.getString("overlay_state", "悬浮窗尚未启动").orEmpty()
@@ -249,6 +251,13 @@ private fun GrokSocialApp() {
                         Text("屏幕 OCR：$ocrState", color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Text("悬浮窗：$overlayState", color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Text(analysis.ifBlank { "尚未收到分析结果。打开聊天界面并确保无障碍服务已启用。" })
+                    }
+                }
+
+                Card(Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("最近 OCR 识别内容", style = MaterialTheme.typography.titleMedium)
+                        Text(ocrText.ifBlank { "尚未获得屏幕 OCR 结果。" }, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
 
