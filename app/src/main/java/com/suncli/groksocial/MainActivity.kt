@@ -157,245 +157,183 @@ private fun GrokSocialApp(requestScreenCapture: Boolean = false) {
         Scaffold { padding ->
             Column(
                 modifier = Modifier.fillMaxSize().padding(padding).padding(18.dp).verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Text("Grok Social", style = MaterialTheme.typography.headlineMedium)
                 Text("悬浮式实时聊天分析助手", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text("选择功能模块，进入后再查看详细设置", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                        listOf("home" to "首页", "floating" to "悬浮助手", "cloud" to "DeepSeek").forEach { item ->
-                            OutlinedButton(onClick = { selectedSection = item.first }, modifier = Modifier.weight(1f)) { Text(item.second) }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                    listOf("home" to "首页", "floating" to "悬浮", "cloud" to "DeepSeek").forEach { item ->
+                        OutlinedButton(onClick = { selectedSection = item.first }, modifier = Modifier.weight(1f)) { Text(item.second) }
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                    listOf("profile" to "人设档案", "status" to "识别状态").forEach { item ->
+                        OutlinedButton(onClick = { selectedSection = item.first }, modifier = Modifier.weight(1f)) { Text(item.second) }
+                    }
+                }
+
+                when (selectedSection) {
+                    "home" -> {
+                        Card(Modifier.fillMaxWidth()) {
+                            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Text("功能中心", style = MaterialTheme.typography.titleLarge)
+                                Text("只有当你打开聊天输入框、光标处于输入框且系统键盘显示时，才会自动分析并调用 DeepSeek。浏览屏幕、切换页面和等待时不会调用云端模型。")
+                                Text(status, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Button(onClick = { selectedSection = "floating" }, modifier = Modifier.fillMaxWidth()) { Text("悬浮助手与权限设置") }
+                                Button(onClick = { selectedSection = "cloud" }, modifier = Modifier.fillMaxWidth()) { Text("DeepSeek 模型与费用控制") }
+                                Button(onClick = { selectedSection = "profile" }, modifier = Modifier.fillMaxWidth()) { Text("人设、联系人档案与军师对话") }
+                                Button(onClick = { selectedSection = "status" }, modifier = Modifier.fillMaxWidth()) { Text("识别状态与本机内容") }
+                            }
+                        }
+                        Card(Modifier.fillMaxWidth()) {
+                            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text("本机离线军师", style = MaterialTheme.typography.titleMedium)
+                                Text("本机规则分析已就绪；不需要 API Key，也不会产生云端费用。")
+                            }
                         }
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                        listOf("profile" to "人设档案", "status" to "识别状态").forEach { item ->
-                            OutlinedButton(onClick = { selectedSection = item.first }, modifier = Modifier.weight(1f)) { Text(item.second) }
+                    "profile" -> {
+                        RelationshipProfileCard()
+                        Card(Modifier.fillMaxWidth()) {
+                            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text("主动和军师对话", style = MaterialTheme.typography.titleLarge)
+                                Text("主动汇报关系进度，建立并维护独立联系人档案。")
+                                Button(onClick = { context.startActivity(Intent(context, RelationshipCoachActivity::class.java)) },
+                                    modifier = Modifier.fillMaxWidth()) { Text("进入军师对话") }
+                            }
                         }
                     }
-                }
-                if (selectedSection == "home") {
-                Card(Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (selectedSection == "home") {
-                    Card(Modifier.fillMaxWidth()) {
-                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text("功能入口", style = MaterialTheme.typography.titleLarge)
-                            Text("聊天分析只会在你打开聊天输入框、光标聚焦且键盘显示时触发。浏览屏幕时只在本机读取，不调用 DeepSeek。")
-                            Button(onClick = { selectedSection = "floating" }, modifier = Modifier.fillMaxWidth()) { Text("设置悬浮助手与权限") }
-                            Button(onClick = { selectedSection = "cloud" }, modifier = Modifier.fillMaxWidth()) { Text("DeepSeek 云端模型设置") }
-                            Button(onClick = { selectedSection = "profile" }, modifier = Modifier.fillMaxWidth()) { Text("人设与联系人关系档案") }
-                            Button(onClick = { selectedSection = "status" }, modifier = Modifier.fillMaxWidth()) { Text("查看识别状态与最近内容") }
-                        }
-                    }
-                }
-                Text("本机离线军师", style = MaterialTheme.typography.titleLarge)
-                        Text("默认使用本机规则分析，不上传聊天内容；可提供多种回复风格。它不是大语言模型。")
-                        Text(status, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                }
-
-                }
-
-                if (selectedSection == "profile") {
-                RelationshipProfileCard()
-
-                Card(Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("主动和军师对话", style = MaterialTheme.typography.titleLarge)
-                        Text("你可以主动汇报关系进度，军师会逐项追问对方资料、互动经历和你的目标，并按联系人长期保存在本机。")
-                        Button(onClick = {
-                            context.startActivity(Intent(context, RelationshipCoachActivity::class.java))
-                        }, modifier = Modifier.fillMaxWidth()) { Text("进入军师对话 · 建立关系档案") }
-                    }
-                }
-
-                }
-
-                if (selectedSection == "cloud") {
-                Card(Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("可选云端大模型 · DeepSeek", style = MaterialTheme.typography.titleLarge)
-                        Text("默认关闭。只有你保存 API Key 并主动开启后，识别到的聊天文字才会发送到 DeepSeek；可能产生 API 费用。密钥使用 Android Keystore 加密保存在本机。")
-                        OutlinedTextField(
-                            value = deepSeekKeyInput,
-                            onValueChange = { deepSeekKeyInput = it },
-                            label = { Text("DeepSeek API Key") },
-                            placeholder = { Text(if (hasDeepSeekKey) "已保存密钥；输入新密钥可替换" else "粘贴你自己的 API Key") },
-                            singleLine = true,
-                            visualTransformation = PasswordVisualTransformation(),
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        Button(
-                            onClick = {
-                                runCatching { DeepSeekSettings.save(context, deepSeekKeyInput.trim()) }
-                                    .onSuccess {
-                                        hasDeepSeekKey = true
-                                        deepSeekKeyInput = ""
-                                        status = "DeepSeek 密钥已加密保存"
-                                    }
-                                    .onFailure { status = "密钥保存失败：${it.message}" }
-                            },
-                            enabled = deepSeekKeyInput.isNotBlank(),
-                            modifier = Modifier.fillMaxWidth()
-                        ) { Text("加密保存 API Key") }
-                        Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                            Text("允许云端分析", modifier = Modifier.weight(1f))
-                            Switch(
-                                checked = cloudEnabled,
-                                onCheckedChange = { enabled ->
-                                    if (enabled && !hasDeepSeekKey) {
-                                        status = "请先保存 DeepSeek API Key"
-                                    } else {
-                                        cloudEnabled = enabled
-                                        context.getSharedPreferences("local_screen_context", 0).edit()
-                                            .putBoolean("deepseek_enabled", enabled).apply()
-                                        status = if (enabled) "云端分析已开启：聊天文字会发送给 DeepSeek" else "已关闭云端分析，恢复本机处理"
-                                    }
+                    "cloud" -> {
+                        Card(Modifier.fillMaxWidth()) {
+                            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text("DeepSeek 云端模型", style = MaterialTheme.typography.titleLarge)
+                                Text("云端开关开启后，也只有输入框聚焦且键盘显示时才允许发送聊天上下文。屏幕轮询、OCR轮询、闲置等待和切换页面不会触发云端请求。相同上下文会去重，并有至少 8 秒请求间隔。")
+                                OutlinedTextField(
+                                    value = deepSeekKeyInput, onValueChange = { deepSeekKeyInput = it },
+                                    label = { Text("DeepSeek API Key") },
+                                    placeholder = { Text(if (hasDeepSeekKey) "已保存密钥；输入新密钥可替换" else "粘贴你自己的 API Key") },
+                                    singleLine = true, visualTransformation = PasswordVisualTransformation(),
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                Button(onClick = {
+                                    runCatching { DeepSeekSettings.save(context, deepSeekKeyInput.trim()) }
+                                        .onSuccess { hasDeepSeekKey = true; deepSeekKeyInput = ""; status = "DeepSeek 密钥已加密保存" }
+                                        .onFailure { status = "密钥保存失败：${it.message}" }
+                                }, enabled = deepSeekKeyInput.isNotBlank(), modifier = Modifier.fillMaxWidth()) {
+                                    Text("加密保存 API Key")
                                 }
-                            )
-                        }
-                        OutlinedButton(
-                            onClick = {
-                                context.getSharedPreferences("local_screen_context", 0).edit().putBoolean("deepseek_enabled", false).apply()
-                                DeepSeekSettings.clear(context)
-                                cloudEnabled = false
-                                hasDeepSeekKey = false
-                                deepSeekKeyInput = ""
-                                status = "已关闭云端分析并清除本机密钥"
-                            },
-                            modifier = Modifier.fillMaxWidth()
-                        ) { Text("关闭云端并清除 API Key") }
-                    }
-                }
-
-                }
-
-                if (selectedSection == "floating") {
-                Card(Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("启用实时悬浮助手", style = MaterialTheme.typography.titleLarge)
-                        Text("开启权限后，半透明分析面板会固定显示在其他应用上方的屏幕顶部；聊天画面仍可透过面板看见，面板外区域可以正常操作。")
-                        Button(onClick = {
-                            context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                        }, modifier = Modifier.fillMaxWidth()) { Text("1. 开启屏幕文字识别权限") }
-                        OutlinedButton(onClick = {
-                            context.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                        }, modifier = Modifier.fillMaxWidth()) { Text("2. 允许显示在其他应用上层（必需）") }
-                        Button(
-                            onClick = {
-                                when {
-                                    !modelReady -> status = "本机规则分析尚未就绪"
-                                    !Settings.canDrawOverlays(context) -> status = "请先允许显示在其他应用上层"
-                                    !isScreenReaderEnabled(context) -> {
-                                        status = "请先在无障碍设置中启用 Grok Social 屏幕文字辅助"
-                                        context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                                    }
-                                    else -> {
-                                        val overlayIntent = Intent(context, OverlayService::class.java)
-                                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) context.startForegroundService(overlayIntent)
-                                        else context.startService(overlayIntent)
-                                        status = "半透明顶部悬浮面板已启动。切换到聊天软件即可查看。"
-                                    }
+                                Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                                    Text("允许云端分析", modifier = Modifier.weight(1f))
+                                    Switch(checked = cloudEnabled, onCheckedChange = { enabled ->
+                                        if (enabled && !hasDeepSeekKey) status = "请先保存 DeepSeek API Key"
+                                        else {
+                                            cloudEnabled = enabled
+                                            context.getSharedPreferences("local_screen_context", 0).edit()
+                                                .putBoolean("deepseek_enabled", enabled).apply()
+                                            status = if (enabled) "云端分析已开启，但仅在聊天输入框和键盘同时显示时调用" else "已关闭云端分析，恢复本机处理"
+                                        }
+                                    })
                                 }
-                            },
-                            enabled = modelReady,
-                            modifier = Modifier.fillMaxWidth()
-                        ) { Text("3. 启动半透明顶部悬浮面板") }
-                        OutlinedButton(
-                            onClick = {
-                                if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED) {
-                                    val speechIntent = Intent(context, LiveSpeechService::class.java)
-                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) context.startForegroundService(speechIntent)
-                                    else context.startService(speechIntent)
-                                    status = "实时语音识别已启动"
-                                } else microphonePermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                            },
-                            modifier = Modifier.fillMaxWidth()
-                        ) { Text("5. 开启实时麦克风语音识别") }
-                        OutlinedButton(
-                            onClick = {
-                                context.stopService(Intent(context, LiveSpeechService::class.java))
-                                status = "实时语音识别已停止"
-                            },
-                            modifier = Modifier.fillMaxWidth()
-                        ) { Text("停止麦克风监听") }
-                        OutlinedButton(
-                            onClick = { screenCaptureLauncher.launch(projectionManager.createScreenCaptureIntent()) },
-                            modifier = Modifier.fillMaxWidth()
-                        ) { Text("4. 授权当前屏幕 OCR（Android 系统会提示录屏）") }
-                        OutlinedButton(
-                            onClick = {
-                                context.stopService(Intent(context, ScreenOcrService::class.java))
-                                status = "屏幕 OCR 已停止"
-                            },
-                            modifier = Modifier.fillMaxWidth()
-                        ) { Text("停止屏幕 OCR") }
-                        OutlinedButton(
-                            onClick = { context.stopService(Intent(context, OverlayService::class.java)); status = "悬浮助手已停止" },
-                            modifier = Modifier.fillMaxWidth()
-                        ) { Text("关闭悬浮面板") }
-                    }
-                }
-
-                }
-
-                if (selectedSection == "floating") {
-                Card(Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("使用手册 · 必须开启的权限", style = MaterialTheme.typography.titleLarge)
-                        Text("① 无障碍服务：进入系统设置 → 无障碍 → Grok Social → 开启，用于读取聊天应用开放的文字。")
-                        Text("② 显示在其他应用上层：在系统弹窗中允许，用于把半透明分析面板显示在聊天界面上方。")
-                        Text("③ 后台运行：若手机自动关闭悬浮窗，请在电池/后台管理中允许 Grok Social 后台运行。")
-                        Text("屏幕 OCR：点上方授权按钮后，Android 会显示系统录屏授权提示和捕获指示；可随时停止。麦克风语音识别需主动授权并开启；内部播放音频直采尚未接入。")
-                        Text("详细手册：仓库根目录 USER_MANUAL.md。")
-                    }
-                }
-
-                Card(Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                            Text("实时分析建议", style = MaterialTheme.typography.titleLarge)
-                            OutlinedButton(onClick = { refreshLocalData() }) { Text("刷新") }
+                                OutlinedButton(onClick = {
+                                    context.getSharedPreferences("local_screen_context", 0).edit()
+                                        .putBoolean("deepseek_enabled", false)
+                                        .putBoolean("compose_active", false).apply()
+                                    DeepSeekSettings.clear(context)
+                                    cloudEnabled = false; hasDeepSeekKey = false; deepSeekKeyInput = ""
+                                    status = "已关闭云端分析并清除本机密钥"
+                                }, modifier = Modifier.fillMaxWidth()) { Text("关闭云端并清除 API Key") }
+                            }
                         }
-                        Text("无障碍读取：$captureState", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text("屏幕 OCR：$ocrState", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text("实时语音：$speechState", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text("悬浮窗：$overlayState", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text(analysis.ifBlank { "尚未收到分析结果。打开聊天界面并确保无障碍服务已启用。" })
+                    }
+                    "floating" -> {
+                        Card(Modifier.fillMaxWidth()) {
+                            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text("悬浮助手与权限", style = MaterialTheme.typography.titleLarge)
+                                Text("无障碍读取在本机进行；它不会因为每两秒检查一次窗口就调用 DeepSeek。")
+                                Button(onClick = {
+                                    context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                                }, modifier = Modifier.fillMaxWidth()) { Text("1. 开启 Grok Social 聊天文字读取") }
+                                OutlinedButton(onClick = {
+                                    context.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                                }, modifier = Modifier.fillMaxWidth()) { Text("2. 允许显示在其他应用上层") }
+                                Button(onClick = {
+                                    when {
+                                        !modelReady -> status = "本机规则分析尚未就绪"
+                                        !Settings.canDrawOverlays(context) -> status = "请先允许显示在其他应用上层"
+                                        !isScreenReaderEnabled(context) -> {
+                                            status = "请先启用 Grok Social 聊天文字读取"
+                                            context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                                        }
+                                        else -> {
+                                            val overlayIntent = Intent(context, OverlayService::class.java)
+                                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) context.startForegroundService(overlayIntent)
+                                            else context.startService(overlayIntent)
+                                            status = "半透明顶部悬浮面板已启动"
+                                        }
+                                    }
+                                }, enabled = modelReady, modifier = Modifier.fillMaxWidth()) { Text("3. 启动悬浮面板") }
+                                OutlinedButton(onClick = {
+                                    if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                                        val speechIntent = Intent(context, LiveSpeechService::class.java)
+                                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) context.startForegroundService(speechIntent)
+                                        else context.startService(speechIntent)
+                                        status = "实时语音识别已启动"
+                                    } else microphonePermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                }, modifier = Modifier.fillMaxWidth()) { Text("开启实时麦克风语音识别") }
+                                OutlinedButton(onClick = {
+                                    context.stopService(Intent(context, LiveSpeechService::class.java))
+                                    status = "实时语音识别已停止"
+                                }, modifier = Modifier.fillMaxWidth()) { Text("停止麦克风监听") }
+                                OutlinedButton(onClick = { screenCaptureLauncher.launch(projectionManager.createScreenCaptureIntent()) },
+                                    modifier = Modifier.fillMaxWidth()) { Text("授权屏幕 OCR（可选）") }
+                                OutlinedButton(onClick = {
+                                    context.stopService(Intent(context, ScreenOcrService::class.java))
+                                    status = "屏幕 OCR 已停止"
+                                }, modifier = Modifier.fillMaxWidth()) { Text("停止屏幕 OCR") }
+                                OutlinedButton(onClick = {
+                                    context.stopService(Intent(context, OverlayService::class.java)); status = "悬浮助手已停止"
+                                }, modifier = Modifier.fillMaxWidth()) { Text("关闭悬浮面板") }
+                            }
+                        }
+                        Card(Modifier.fillMaxWidth()) {
+                            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text("权限说明", style = MaterialTheme.typography.titleMedium)
+                                Text("无障碍：读取聊天应用向 Android 开放的文字。")
+                                Text("悬浮窗：在其他应用上方显示分析面板。")
+                                Text("OCR：可选的屏幕识别；仅本地识别文字，不会单独触发云端分析。")
+                            }
+                        }
+                    }
+                    "status" -> {
+                        Card(Modifier.fillMaxWidth()) {
+                            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                                    Text("运行状态", style = MaterialTheme.typography.titleLarge)
+                                    OutlinedButton(onClick = { refreshLocalData() }) { Text("刷新") }
+                                }
+                                Text("无障碍：$captureState")
+                                Text("屏幕 OCR：$ocrState")
+                                Text("实时语音：$speechState")
+                                Text("悬浮窗：$overlayState")
+                                Text("当前输入框：${if (context.getSharedPreferences("local_screen_context", 0).getBoolean("compose_active", false)) "已聚焦且键盘显示" else "未打开，不会调用云端"}")
+                                Text("最近分析：")
+                                Text(analysis.ifBlank { "尚未收到分析结果。" })
+                            }
+                        }
+                        Card(Modifier.fillMaxWidth()) {
+                            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text("最近识别内容", style = MaterialTheme.typography.titleMedium)
+                                Text(screenText.ifBlank { "尚未识别到文字。" })
+                                Text("最近 OCR：$ocrText", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                OutlinedButton(onClick = {
+                                    context.getSharedPreferences("local_screen_context", 0).edit().clear().apply()
+                                    analysis = ""; screenText = ""; ocrText = ""
+                                }) { Text("清除本机屏幕内容") }
+                            }
+                        }
                     }
                 }
-
-                Card(Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("最近 OCR 识别内容", style = MaterialTheme.typography.titleMedium)
-                        Text(ocrText.ifBlank { "尚未获得屏幕 OCR 结果。" }, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                }
-
-                }
-
-                if (selectedSection == "status") {
-                Card(Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("最近识别的屏幕文字", style = MaterialTheme.typography.titleMedium)
-                        Text(screenText.ifBlank { "尚未识别到文字。" }, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        OutlinedButton(onClick = {
-                            context.getSharedPreferences("local_screen_context", 0).edit().clear().apply()
-                            analysis = ""
-                            screenText = ""
-                        }) { Text("清除本机屏幕内容") }
-                    }
-                }
-
-                }
-
-                Text(
-                    "隐私说明：屏幕文字和分析结果仅保存在本机；基础分析在本机完成，不需要配置外部 AI 服务。无障碍和悬浮窗权限由你在 Android 系统设置中主动开启。某些聊天应用可能不向无障碍服务开放消息文字。",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Spacer(Modifier.height(16.dp))
+                Spacer(Modifier.height(12.dp))
             }
         }
     }
