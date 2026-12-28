@@ -100,7 +100,6 @@ class ScreenOcrService : Service() {
                                 prefs.getString("latest_text", "").orEmpty(),
                                 "[屏幕 OCR] $text"
                             ).filter { it.isNotBlank() }.joinToString("\n")
-                            prefs.edit().putString("latest_text", combined.takeLast(5000)).apply()
                             CoroutineScope(Dispatchers.IO).launch {
                                 runCatching {
                                     com.suncli.groksocial.ai.LocalAiEngine.analyze(this@ScreenOcrService, combined.takeLast(1800))
