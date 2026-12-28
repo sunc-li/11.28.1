@@ -43,6 +43,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import com.suncli.groksocial.accessibility.ScreenReaderService
 import com.suncli.groksocial.capture.ScreenOcrService
 import com.suncli.groksocial.capture.LiveSpeechService
@@ -153,6 +154,7 @@ private fun GrokSocialApp() {
                             label = { Text("DeepSeek API Key") },
                             placeholder = { Text(if (hasDeepSeekKey) "已保存密钥；输入新密钥可替换" else "粘贴你自己的 API Key") },
                             singleLine = true,
+                            visualTransformation = PasswordVisualTransformation(),
                             modifier = Modifier.fillMaxWidth()
                         )
                         Button(
