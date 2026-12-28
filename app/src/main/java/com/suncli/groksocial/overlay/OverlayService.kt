@@ -120,9 +120,9 @@ class OverlayService : Service() {
             setPadding(dp(4), dp(2), dp(4), dp(5))
         }
         scroll.addView(content)
-        body!!.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
         suggestions = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        body!!.addView(suggestions)
+        scroll.addView(suggestions)
+        body!!.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
         val resizeRow = LinearLayout(this).apply { gravity = Gravity.END }
         val resize = TextView(this).apply {
             text = "◢  调整大小"
@@ -234,7 +234,7 @@ class OverlayService : Service() {
         val container = suggestions ?: return
         container.removeAllViews()
         val density = resources.displayMetrics.density
-        val lines = raw.lines().map { it.trim() }.filter { it.isNotBlank() }.take(4)
+        val lines = raw.lines().map { it.trim() }.filter { it.isNotBlank() }.take(8)
         if (lines.isEmpty()) return
         val title = TextView(this).apply {
             text = "可选开场 / 破冰话题"; textSize = 11f; setTextColor(0xFFE6C98A.toInt())
