@@ -56,9 +56,17 @@ class OverlayService : Service() {
             val visibleContact = detectedContact.ifBlank { relationship.contactName.ifBlank { "正在识别…" } }
             val captureState = prefs.getString("capture_state", "等待读取当前聊天窗口").orEmpty()
             val profileHeader = "当前聊天：$visibleContact\n人设：${relationship.personaName} · 关系阶段：${relationship.relationStage}\n识别状态：$captureState\n\n"
+            val composeActive = prefs.getBoolean("compose_active", false)
+            val analysisStartedAt = prefs.getLong("analysis_started_at", 0L)
+            val analysisAge = if (analysisStartedAt > 0L) System.currentTimeMillis() - analysisStartedAt else 0L
             val text = when {
                 analysis.isNotBlank() -> analysis
-                !prefs.getString("latest_text", null).isNullOrBlank() -> "已读取到聊天内容，正在分析最新消息…"
+                !prefs.getString("latest_text", null).isNullOrBlank() && !composeActive ->
+                    "已读取到聊天内容。请点入聊天输入框并弹出键盘，军师才会开始分析；目前没有调用云端模型。"
+                !prefs.getString("latest_text", null).isNullOrBlank() && analysisAge > 30_000L ->
+                    "分析超过30秒仍未完成。请检查网络、DeepSeek API Key 和输入框权限，然后重新触发分析。"
+                !prefs.getString("latest_text", null).isNullOrBlank() ->
+                    "已读取到聊天内容，正在生成建议…"
                 else -> "暂时没有读取到聊天文字。请确认已开启本应用的无障碍权限；若聊天软件不开放文字，可单独开启截图识别。"
             }
             content?.text = (profileHeader + text).take(2600)
@@ -80,8 +88,12 @@ class OverlayService : Service() {
     }
 
     private fun extractSuggestionLines(raw: String): List<String> {
-        val accepted = listOf("自然：", "自然:", "温和：", "温和:", "轻松：", "轻松:",
-            "关心：", "关心:", "回复：", "回复:")
+        val accepted = listOf(
+            "首选回复：", "首选回复:", "轻松备选：", "轻松备选:",
+            "直接备选：", "直接备选:", "回复建议：", "回复建议:",
+            "自然：", "自然:", "温和：", "温和:", "轻松：", "轻松:",
+            "关心：", "关心:", "回复：", "回复:"
+        )
         return raw.lines().map { it.trim().removePrefix("-").removePrefix("*").trim() }
             .mapNotNull { line ->
                 val prefix = accepted.firstOrNull { line.startsWith(it) } ?: return@mapNotNull null
