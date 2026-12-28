@@ -56,18 +56,29 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
 
 class MainActivity : ComponentActivity() {
+    private var requestScreenCapture by androidx.compose.runtime.mutableStateOf(false)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent { GrokSocialApp() }
+        requestScreenCapture = intent?.action == ACTION_REQUEST_SCREEN_CAPTURE
+        setContent { GrokSocialApp(requestScreenCapture) }
     }
 
-    override fun onResume() {
-        super.onResume()
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        requestScreenCapture = intent.action == ACTION_REQUEST_SCREEN_CAPTURE
+    }
+
+    fun clearCaptureRequest() { requestScreenCapture = false }
+
+    companion object {
+        const val ACTION_REQUEST_SCREEN_CAPTURE = "com.suncli.groksocial.REQUEST_MANUAL_SCREEN_CAPTURE"
     }
 }
 
 @Composable
-private fun GrokSocialApp() {
+private fun GrokSocialApp(requestScreenCapture: Boolean = false) {
     val context = LocalContext.current
     var modelReady by remember { mutableStateOf(LocalAiEngine.isModelReady(context)) }
     var status by remember { mutableStateOf("本机规则分析已就绪（非大模型）") }
@@ -106,10 +117,19 @@ private fun GrokSocialApp() {
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) context.startForegroundService(captureIntent)
             else context.startService(captureIntent)
-            status = "屏幕 OCR 已获系统授权，正在识别可见文字"
+            context.getSharedPreferences("local_screen_context", 0).edit()
+                .putBoolean("manual_screen_recognition", true).apply()
+            status = "屏幕 OCR 已获系统授权，正在持续识别；悬浮窗保持运行"
         } else {
+            context.getSharedPreferences("local_screen_context", 0).edit()
+                .putBoolean("manual_screen_recognition", false).apply()
             status = "你取消了屏幕捕获授权，OCR 未启动"
         }
+        (context as? MainActivity)?.clearCaptureRequest()
+    }
+
+    LaunchedEffect(requestScreenCapture) {
+        if (requestScreenCapture) screenCaptureLauncher.launch(projectionManager.createScreenCaptureIntent())
     }
 
     fun refreshLocalData() {
