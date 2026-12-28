@@ -134,7 +134,7 @@ class OverlayService : Service() {
         }
         resizeRow.addView(resize)
         body!!.addView(resizeRow)
-        root.addView(body)
+        root.addView(body, LinearLayout.LayoutParams(-1, 0, 1f))
         attachResize(resize, screenWidth, screenHeight, density)
 
         val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
@@ -176,7 +176,7 @@ class OverlayService : Service() {
                     MotionEvent.ACTION_MOVE -> {
                         lp.x = startX + (event.rawX - downX).toInt()
                         lp.y = (startY + (event.rawY - downY).toInt()).coerceAtLeast(0)
-                        runCatching { windowManager?.updateViewLayout(panel, lp) }
+                        runCatching { panel?.let { windowManager?.updateViewLayout(it, lp) } }
                         return true
                     }
                     MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> return true
