@@ -24,7 +24,7 @@ class ScreenReaderService : AccessibilityService() {
         if (event.eventType != AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED &&
             event.eventType != AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED &&
             event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
-        if (event.packageName?.toString() == packageName) return
+        val sourcePackage = event.packageName?.toString().orEmpty()\n        if (sourcePackage !in SUPPORTED_CHAT_PACKAGES) return
 
         val collected = mutableListOf<String>()
         collectText(rootInActiveWindow, collected, 0)
@@ -37,7 +37,7 @@ class ScreenReaderService : AccessibilityService() {
 
         val prefs = getSharedPreferences("local_screen_context", MODE_PRIVATE)
         prefs.edit().putString("latest_text", snapshot)
-            .putString("source_package", event.packageName?.toString().orEmpty())
+            .putString("source_package", sourcePackage)
             .putLong("captured_at", System.currentTimeMillis()).apply()
         sendBroadcast(Intent(ACTION_SCREEN_TEXT_UPDATED).setPackage(packageName))
 
@@ -92,7 +92,7 @@ class ScreenReaderService : AccessibilityService() {
     }
 
     companion object {
-        const val ACTION_SCREEN_TEXT_UPDATED = "com.suncli.groksocial.SCREEN_TEXT_UPDATED"
+        private val SUPPORTED_CHAT_PACKAGES = setOf(\n            "com.tencent.mm", "com.whatsapp", "org.telegram.messenger",\n            "jp.naver.line.android", "com.facebook.orca", "com.instagram.android",\n            "com.discord", "org.thoughtcrime.securesms",\n            "com.google.android.apps.messaging", "com.kakao.talk"\n        )\n        const val ACTION_SCREEN_TEXT_UPDATED = "com.suncli.groksocial.SCREEN_TEXT_UPDATED"
         const val ACTION_ANALYSIS_UPDATED = "com.suncli.groksocial.ANALYSIS_UPDATED"
     }
 }
