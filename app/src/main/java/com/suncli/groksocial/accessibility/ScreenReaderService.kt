@@ -166,10 +166,12 @@ class ScreenReaderService : AccessibilityService() {
             .putLong("compose_active_at", if (composeActive) System.currentTimeMillis() else 0L)
             .apply()
         if (!composeActive && lastComposeActive) {
+            // Stop only cloud-authorized work. Keep the offline analysis visible and usable.
             analysisGeneration++; analysisJob?.cancel(); idleGeneration++; idleJob?.cancel()
             mainHandler.removeCallbacks(idleCheck)
-            prefs.edit().putString("latest_analysis", "").putString("idle_openers", "")
-                .putString("capture_state", "聊天输入框/键盘未打开：云端分析暂停").apply()
+            prefs.edit().putString("idle_openers", "")
+                .putString("analysis_state", "local_only")
+                .putString("capture_state", "聊天输入框/键盘未打开：本地分析继续，云端分析暂停").apply()
             sendBroadcast(Intent(ACTION_ANALYSIS_UPDATED).setPackage(packageName))
         }
         if (uiState.inputText != lastDraft) {
@@ -205,12 +207,10 @@ class ScreenReaderService : AccessibilityService() {
                 .putString("suggestion_mode", "reply")
                 .putString("idle_openers", "").apply()
             sendBroadcast(Intent(ACTION_SCREEN_TEXT_UPDATED).setPackage(packageName))
-            if (composeActive) scheduleAnalysis(snapshot, prefs) else {
-                analysisGeneration++; analysisJob?.cancel()
-                prefs.edit().putString("latest_analysis", "")
-                    .putString("capture_state", "本地读取已更新；输入框和键盘未同时打开，不调用 DeepSeek").apply()
-                sendBroadcast(Intent(ACTION_ANALYSIS_UPDATED).setPackage(packageName))
-            }
+            // Offline analysis is independent of DeepSeek and keyboard focus.
+            // Every new chat snapshot gets a local interpretation; only the cloud
+            // enhancement inside scheduleAnalysis is gated by composeActive.
+            scheduleAnalysis(snapshot, prefs)
 
             val latestIncoming = chatLines.lastOrNull {
                 it.attribution.sender == MessageAttribution.Sender.OTHER &&
@@ -243,7 +243,7 @@ class ScreenReaderService : AccessibilityService() {
         snapshot: String,
         prefs: android.content.SharedPreferences
     ) {
-        if (snapshot.isBlank() || !prefs.getBoolean("compose_active", false)) return
+        if (snapshot.isBlank()) return
         val generation = ++analysisGeneration
         analysisJob?.cancel()
         prefs.edit()
