@@ -119,14 +119,14 @@ class ScreenOcrService : Service() {
                 processing.set(false)
             }
         }, handler)
+        projection?.registerCallback(object : MediaProjection.Callback() {
+            override fun onStop() { stopSelf() }
+        }, handler)
         virtualDisplay = projection?.createVirtualDisplay(
             "GrokSocialScreenOCR", width, height, density,
             DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
             imageReader!!.surface, null, handler
         )
-        projection?.registerCallback(object : MediaProjection.Callback() {
-            override fun onStop() { stopSelf() }
-        }, handler)
     }
 
     private fun startForegroundCompat() {
