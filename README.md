@@ -1,43 +1,46 @@
 # Grok Social AI 助手
 
-一个采用 Kotlin + Jetpack Compose 构建的原生 Android 社交沟通辅助应用，采用可扩展模块结构。
+一个 Kotlin + Jetpack Compose 原生 Android 应用：在用户授权后读取当前聊天界面向 Android 无障碍服务开放的文字，并使用本机大语言模型生成实时沟通建议。
 
-## 已实现
-- 原生 Android 应用外壳与独立 core:feature-api 功能注册接口。
-- AI 对话：支持 xAI Grok 默认地址，以及兼容 OpenAI Chat Completions 的 HTTPS 服务。
-- AI 服务配置：用户在应用内填写 endpoint、model、API Key；密钥使用 Android Keystore AES-GCM 加密后保存在本机。
-- 本地聊天记录：查看、编辑用户消息、删除单条记录、清空全部记录。
-- 社交沟通快捷场景：对话复盘、模拟练习、表达润色、语气解读、社交动态建议、行为模式复盘、成长计划和边界友好的社交策略。
-- 照片建议：通过 Android 系统照片选择器选择图片，压缩后作为多模态输入发送给已配置的视觉模型；不会在用户未选择时读取相册。
-- 屏幕文字辅助：只有用户在 Android 系统设置中主动启用无障碍服务后才读取非输入框文字；内容只保存在本机，可查看和清除。
-- 悬浮助手：用户单独授予悬浮窗权限后显示入口，点击可返回应用。
-- GitHub Actions 自动构建 Debug APK 并上传构建产物。
+## 产品工作方式
 
-## AI 服务配置
-1. 安装 APK 并打开应用。
-2. 进入“AI 服务设置”。
-3. 默认 xAI endpoint 为 https://api.x.ai/v1/chat/completions，模型默认 grok-3-mini。
-4. 填入你自己的 API Key 并保存。
-5. 可替换为其他兼容 OpenAI Chat Completions 的 HTTPS endpoint 与模型名称。
+1. 安装并打开应用。
+2. 首次使用时下载一次本地 Qwen3 0.6B INT4 模型（约 332 MB）；无需 API Key、AI 服务地址或用户配置模型供应商。
+3. 在 Android 系统设置中主动开启屏幕文字辅助权限，并允许显示在其他应用上层。
+4. 点击“启动悬浮实时助手”。
+5. 打开支持的聊天应用。检测到可访问文字变化后，应用会短暂防抖并在手机本地分析；悬浮卡片显示分析摘要，点击卡片可查看详情。
 
-API Key 不应写入源码、GitHub 仓库或聊天消息。应用使用 Android Keystore 对本地密钥加密；用户发送对话后，所选聊天内容会传输到配置的 AI 服务以生成回复。网络连接只允许 HTTPS。
+## 本地 AI 与网络
 
-## 权限与隐私
-- 网络权限仅用于向用户配置的 AI 服务发送请求。
-- 无障碍服务默认关闭；用户必须在 Android 系统设置中主动授权。服务过滤可编辑/密码字段，并将可访问文字保存在本机。
-- 悬浮窗权限需用户单独授权。
-- 聊天记录、屏幕上下文和 API Key 均保存在本机；卸载应用会清除应用私有数据。
-- 屏幕文字不会自动附加到 AI 请求，用户需要点击“将屏幕文字加入输入框”后再主动发送。
-- 照片只在用户通过照片选择器选择并点击发送后传给 AI 服务；图片在本地缩放压缩后以请求数据发送，不会作为聊天历史文件长期保存。
+- 推理运行在设备本机，使用 Google LiteRT-LM Android Kotlin runtime。
+- 默认模型：litert-community/Qwen3-0.6B-int4 的 qwen3_0.6b_nothink_q4_block32_ekv1280.litertlm，INT4 量化，约 332 MB，Apache-2.0。
+- 模型只在首次使用时从 Hugging Face 下载到应用私有目录；下载完成后推理不需要网络，也不会把聊天文字发送到云端 AI 服务。
+- 本地模型会占用较多内存（约 1 GB 级别，因设备而异）。低内存设备可能无法稳定运行。
+- 模型下载失败可重试；模型文件只保存在应用私有存储中。
 
-## 架构与构建
-新增功能建议放入独立 Gradle module，并实现 FeatureModule，通过应用层注册表登记。AI 网络适配与 UI 分离，便于以后增加模型供应商、语音、图片和同步模块。
+## Android 权限和识别边界
+
+- 无障碍服务默认关闭，必须由用户在 Android 系统设置中主动开启。
+- 悬浮窗需要单独授权。
+- 只读取目标应用通过 Android Accessibility API 暴露的非输入框文字；密码和可编辑输入框会被排除。
+- 部分聊天应用、加密页面、自绘界面或受保护窗口可能不开放聊天文字，因此不能承诺所有应用和页面都能识别。
+- 屏幕识别文字和 AI 分析结果只保存在本机。用户可以在应用中清除。
+- 目前自动分析以可访问文本变化为触发条件；后续仍需在多种 Android 品牌和聊天应用真机验证误触发、漏识别和耗电情况。
+
+## 工程架构
+
+- core:feature-api：模块化功能注册接口。
+- app：Compose UI、无障碍文字读取、悬浮窗和本地模型推理。
+- LocalAiEngine：模型首次下载、初始化和本地推理封装。
+- ScreenReaderService：监听屏幕文字变化，防抖后调用本地模型。
+- OverlayService：在其他应用上层显示实时分析摘要。
+
+## 构建
 
 构建环境：JDK 17、Android SDK 35、Gradle 8.9。
-```bash
-gradle --no-daemon :app:assembleDebug
-```
-APK 输出：app/build/outputs/apk/debug/app-debug.apk
 
-## 当前验证边界
-GitHub Actions 可验证编译与 APK 打包；仍需在真实 Android 设备上验证不同厂商的无障碍服务、悬浮窗权限和实际 AI 服务商账号/额度。Debug APK 不是 Google Play 发布签名版本。
+    gradle --no-daemon :app:assembleDebug
+
+APK 输出：app/build/outputs/apk/debug/app-debug.apk。
+
+GitHub Actions 在 push 到 main 或 PR 时自动编译并上传 Debug APK。CI 编译成功不等于完成所有 Android 真机兼容性测试；正式发布还需要签名配置。
