@@ -83,13 +83,12 @@ class OverlayService : Service() {
         val accepted = listOf("自然：", "自然:", "温和：", "温和:", "轻松：", "轻松:",
             "关心：", "关心:", "回复：", "回复:")
         return raw.lines().map { it.trim().removePrefix("-").removePrefix("*").trim() }
-            .filter { line -> accepted.any { line.startsWith(it) } }
-            .map { line -> line.substringAfter("：").substringAfterIfNeeded(":").trim() }
-            .filter { it.isNotBlank() }.distinct().take(6)
+            .mapNotNull { line ->
+                val prefix = accepted.firstOrNull { line.startsWith(it) } ?: return@mapNotNull null
+                line.removePrefix(prefix).trim().takeIf { it.isNotBlank() }
+            }
+            .distinct().take(6)
     }
-
-    private fun String.substringAfterIfNeeded(delimiter: String): String =
-        if (startsWith(delimiter)) substringAfter(delimiter) else this
 
     override fun onCreate() {
         super.onCreate()
