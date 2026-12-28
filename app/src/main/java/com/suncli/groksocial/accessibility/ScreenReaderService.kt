@@ -23,6 +23,7 @@ class ScreenReaderService : AccessibilityService() {
     private val mainHandler = Handler(Looper.getMainLooper())
     private var analysisJob: Job? = null
     private var lastSnapshot: String = ""
+    private var lastSourcePackage: String = ""
     private var lastDraft: String = ""
     private var idleGeneration = 0
     private val idleCheck = Runnable {
@@ -47,9 +48,19 @@ class ScreenReaderService : AccessibilityService() {
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null) return
         val sourcePackage = event.packageName?.toString().orEmpty()
-        if (sourcePackage.isBlank() || sourcePackage == packageName) return
+        if (sourcePackage.isBlank() || sourcePackage == packageName ||
+            sourcePackage.contains("inputmethod", true) ||
+            sourcePackage.contains("keyboard", true) ||
+            sourcePackage == "com.android.systemui") return
 
         val prefs = getSharedPreferences("local_screen_context", MODE_PRIVATE)
+        if (sourcePackage != lastSourcePackage) {
+            lastSourcePackage = sourcePackage
+            lastSnapshot = ""
+            lastDraft = ""
+            prefs.edit().putString("idle_openers", "").putString("image_openers", "")
+                .putString("latest_text", "").apply()
+        }
         val root = rootInActiveWindow
         val uiState = inspectUi(root)
         prefs.edit().putBoolean("input_focused", uiState.inputFocused).apply()
