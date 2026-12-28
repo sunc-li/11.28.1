@@ -256,11 +256,8 @@ class ScreenReaderService : AccessibilityService() {
         analysisJob = serviceScope.launch {
             delay(350L)
             if (generation != analysisGeneration) return@launch
-            if (!prefs.getBoolean("compose_active", false)) {
-                prefs.edit().putString("analysis_state", "paused").apply()
-                return@launch
-            }
-
+            // Local reasoning is allowed whenever chat text is available.
+            // compose_active is checked only before the optional paid cloud enhancement.
             val combinedContext = listOf(
                 "[当前聊天窗口文字，按本地消息归属规则标注说话人]",
                 snapshot,
