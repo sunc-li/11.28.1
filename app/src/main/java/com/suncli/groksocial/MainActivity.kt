@@ -216,6 +216,11 @@ private fun GrokSocialApp() {
                             OutlinedButton(onClick = { input = "请解读对方这段话可能传达的语气、情绪和关注点，说明判断依据，并避免把猜测当事实：" }) { Text("语气解读") }
                             OutlinedButton(onClick = { input = "请帮我构思一条自然、有个人特色、不刻意讨好或暴露隐私的社交动态：" }) { Text("动态建议") }
                         }
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            OutlinedButton(onClick = { input = "请结合我们此前的对话，识别我在沟通中的习惯模式、优势和可能的盲点，给出具体练习建议：" }) { Text("行为模式") }
+                            OutlinedButton(onClick = { input = "请为我制定一个循序渐进的社交沟通成长计划，包含本周目标、每日练习和复盘指标：" }) { Text("成长计划") }
+                        }
+                        OutlinedButton(onClick = { input = "请根据当前情境给出尊重双方边界的社交策略，列出可选做法、风险和最自然的一步：" }) { Text("社交策略") }
                     }
                     item {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
