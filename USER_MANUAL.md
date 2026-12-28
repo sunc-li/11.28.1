@@ -77,7 +77,7 @@
 
 1. 默认保持关闭时，所有文字仅走本机规则分析。
 2. 若要启用，在应用的“可选云端大模型 · DeepSeek”区域粘贴你自己的 API Key，点“加密保存 API Key”。密钥使用 Android Keystore AES-GCM 加密保存。
-3. 再主动打开“允许云端分析”。此后无障碍文字和 OCR 文字会发送至 DeepSeek Chat Completions 接口进行分析。
+3. 再主动打开“允许云端分析”。此后无障碍文字、屏幕 OCR 文字和麦克风语音转写文本会发送至 DeepSeek Chat Completions 接口进行分析。
 4. 云端 API 可能产生费用；使用前应在 DeepSeek 账户确认价格和余额。关闭开关后恢复本机分析；“关闭云端并清除 API Key”会同时清除本机密钥。
 5. 当前仅接入 DeepSeek `deepseek-chat`；没有用户密钥时不会自动调用云端，也不会静默上传。
 
