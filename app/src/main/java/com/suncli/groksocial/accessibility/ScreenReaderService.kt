@@ -41,7 +41,7 @@ class ScreenReaderService : AccessibilityService() {
             .putLong("captured_at", System.currentTimeMillis()).apply()
         sendBroadcast(Intent(ACTION_SCREEN_TEXT_UPDATED).setPackage(packageName))
 
-        if (safeLines.size < 3) return
+        if (safeLines.size < 2) return
         analysisJob?.cancel()
         analysisJob = serviceScope.launch {
             delay(1200)
