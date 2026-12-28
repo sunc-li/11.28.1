@@ -23,11 +23,23 @@ object LocalAiEngine {
         val relationship = RelationshipProfile.load(context)
 
         if (opponentLines.isEmpty()) {
+            val uncertainLatest = unknownLines.lastOrNull()
+                ?.removePrefix("未知：")?.removePrefix("未知:")?.trim().orEmpty()
             return buildString {
-                appendLine("【本机军师 · 暂不猜测】")
-                appendLine("当前没有可靠识别到明确标记为「对方」的发言。")
-                appendLine("我不会把你自己发的话或未知消息误当成对方态度，也不会凭空编一条回复。")
-                appendLine("建议：先核对消息归属；也可以手动提供对方最后一句原话。")
+                appendLine("【黄毛军师 · 归属待确认】")
+                if (uncertainLatest.isNotBlank()) {
+                    appendLine("局势判断：识别到了聊天文字，但暂时无法确认最后一句是不是对方发的，所以不对对方态度下定论。")
+                    appendLine("节奏建议：先核对这句消息的发送者；如果确实是对方发的，可以用轻松、不冒进的方式接住。")
+                    appendLine("首选回复：这句我有点好奇，你当时是怎么想的？")
+                    appendLine("轻松备选：等一下，你这句话好像还有后半段，展开讲讲。")
+                    appendLine("直接备选：我想听听你的真实想法，不用跟我客气。")
+                    appendLine("一句话拆解：先给你可参考的接法，但必须先确认消息归属，避免把你自己发的话当成对方发言。")
+                    appendLine("待确认原文：${uncertainLatest.take(180)}")
+                } else {
+                    appendLine("当前没有可靠识别到明确标记为「对方」的发言。")
+                    appendLine("我不会把你自己发的话误当成对方态度，也不会凭空编一条回复。")
+                    appendLine("建议：请核对消息归属，或手动提供对方最后一句原话。")
+                }
                 if (unknownLines.isNotEmpty()) appendLine("有 ${unknownLines.size} 条消息的发送者仍未确认。")
                 if (ownLines.isNotEmpty()) appendLine("已识别到你自己的发言 ${ownLines.size} 条，这些不会用于推断对方态度。")
                 appendLine("当前为离线规则版。开启 DeepSeek 后，仍须满足输入框聚焦、键盘可见等条件才会请求云端。")
