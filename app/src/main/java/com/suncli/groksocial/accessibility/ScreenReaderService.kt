@@ -54,6 +54,10 @@ class ScreenReaderService : AccessibilityService() {
             sourcePackage == "com.android.systemui") return
 
         val prefs = getSharedPreferences("local_screen_context", MODE_PRIVATE)
+        if (!prefs.getBoolean("manual_screen_recognition", false)) {
+            prefs.edit().putString("capture_state", "屏幕识别已关闭；悬浮助手仍在运行").apply()
+            return
+        }
         if (sourcePackage != lastSourcePackage) {
             lastSourcePackage = sourcePackage
             lastSnapshot = ""
