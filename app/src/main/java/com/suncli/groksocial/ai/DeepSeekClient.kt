@@ -8,19 +8,52 @@ import java.net.URL
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-/** Explicit opt-in DeepSeek Chat Completions client. No request is made unless enabled by the user. */
+/** Explicit opt-in DeepSeek client. Requests are made only when the user enabled DeepSeek. */
 object DeepSeekClient {
-    suspend fun analyze(context: Context, text: String): String = withContext(Dispatchers.IO) {
+    suspend fun analyze(context: Context, text: String, mode: String = "reply"): String = withContext(Dispatchers.IO) {
         val prefs = context.getSharedPreferences("local_screen_context", Context.MODE_PRIVATE)
-        if (!prefs.getBoolean("deepseek_enabled", false)) return@withContext LocalAiEngine.analyze(context, text)
-        val key = DeepSeekSettings.read(context) ?: return@withContext "云端分析已开启，但没有可用的 API Key；请先在设置中保存密钥。"
+        if (!prefs.getBoolean("deepseek_enabled", false)) {
+            return@withContext if (mode == "idle") LocalAiEngine.suggestIdle(context, text)
+            else LocalAiEngine.analyze(context, text)
+        }
+        val key = DeepSeekSettings.read(context)
+            ?: return@withContext "云端分析已开启，但没有可用的 API Key；请先在设置中保存密钥。"
         val now = System.currentTimeMillis()
         val lastRequest = prefs.getLong("deepseek_last_request_at", 0L)
-        if (now - lastRequest < 8000L) {
-            return@withContext "云端请求保护：为避免频繁调用和产生额外费用，本次暂显示本机建议。\\n" +
-                LocalAiEngine.analyze(context, text)
+        if (now - lastRequest < 2000L) {
+            return@withContext if (mode == "idle") LocalAiEngine.suggestIdle(context, text)
+            else LocalAiEngine.analyze(context, text)
         }
         prefs.edit().putLong("deepseek_last_request_at", now).apply()
+
+        val systemPrompt = if (mode == "idle") {
+            """
+            你是实时聊天军师。现在对方已经超过10秒没有发来新消息，用户需要自然地延续对话，而不是重复初次破冰。
+            根据聊天记录最后几轮内容，提出3条贴合刚才话题的主动消息。必须引用或延续真实话题，不要凭空编造共同经历、对方资料或情绪。
+            若对方刚表达拒绝、不适或想结束聊天，不要建议继续联系，应提醒尊重边界。
+            输出格式严格为：
+            分析：一句说明为什么适合此时联系
+            自然：一条自然、不刻意的消息
+            轻松：一条轻松但不油腻的消息
+            关心：一条有分寸的关心消息
+            不要默认用户或联系人已设置人设/资料卡；资料缺失时按普通人日常交流方式写。
+            """.trimIndent()
+        } else {
+            """
+            你是中文实时聊天军师。请只分析当前屏幕中可见的最近聊天，不要把系统按钮、输入框提示、应用导航文字当成聊天消息。
+            采集文本会尽量按屏幕位置标注说话人：左侧“对方”，右侧“我”。请严格依据标签判断谁说了什么；标签不确定时明确说明，不要猜测。
+            重点回答：对方最后几句话分别表达了什么、当前语气/话题、用户此刻最合适怎么接。优先直接回答对方刚才的问题或回应刚才的话题，不要泛泛破冰。
+            不需要用户先设置人设或联系人资料卡。资料缺失时默认真诚、自然、有分寸，像正常人聊天。
+            将可观察事实、可能推测和未知分开。拒绝/不适信号优先尊重边界，不要施压。
+            输出格式严格为：
+            分析：简短解释对方最新消息和当前对话状态
+            自然：最推荐的一条可直接发送回复
+            温和：另一条更温和的回复
+            轻松：另一条轻松自然的回复
+            如果当前内容不是聊天消息或确实无法读到，明确说出原因，不要伪造上下文。
+            """.trimIndent()
+        }
+
         val connection = (URL("https://api.deepseek.com/chat/completions").openConnection() as HttpURLConnection)
         try {
             connection.requestMethod = "POST"
@@ -31,13 +64,14 @@ object DeepSeekClient {
             connection.setRequestProperty("Content-Type", "application/json")
             val body = JSONObject()
                 .put("model", "deepseek-chat")
-                .put("temperature", 0.5)
-                .put("max_tokens", 900)
+                .put("temperature", 0.45)
+                .put("max_tokens", 1100)
                 .put("messages", JSONArray()
-                    .put(JSONObject().put("role", "system").put("content",
-                        "你是中文私人聊天沟通教练。请区分可观察事实与推测，分析对话语气、可能意图、关系风险和建议行动。最后必须用三行固定格式给出可复制的短回复：自然：……；温和：……；轻松：……。每行只给一条完整消息。尊重对方拒绝和边界，不要把猜测说成事实。"))
+                    .put(JSONObject().put("role", "system").put("content", systemPrompt))
                     .put(JSONObject().put("role", "user").put("content",
-                        RelationshipProfile.buildPromptContext(context) + "\n[当前聊天上下文]\n" + text.takeLast(6000))))
+                        RelationshipProfile.buildPromptContext(context) +
+                            "\n[屏幕消息方向约定：左侧=对方，右侧=我；以下是按屏幕位置整理的当前可见对话]\n" +
+                            text.takeLast(9000))))
             connection.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
             val code = connection.responseCode
             val stream = if (code in 200..299) connection.inputStream else connection.errorStream
