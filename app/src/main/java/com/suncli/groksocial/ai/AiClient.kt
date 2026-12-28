@@ -38,7 +38,7 @@ object AiClient {
         context.getSharedPreferences(PREFS, 0).edit().remove("key").apply()
     }
 
-    fun complete(context: Context, messages: List<Pair<String, String>>): String {
+    fun complete(context: Context, messages: List<Pair<String, String>>, imageDataUrl: String? = null): String {
         val prefs = context.getSharedPreferences(PREFS, 0)
         val encrypted = prefs.getString("key", null) ?: error("请先在 AI 设置中填写 API Key")
         val apiKey = decrypt(encrypted)
@@ -48,8 +48,17 @@ object AiClient {
         payloadMessages.put(JSONObject()
             .put("role", "system")
             .put("content", "你是 Grok Social，一名尊重边界、真诚、实用的社交沟通教练。用用户使用的语言回答。给出可执行、尊重双方意愿的建议，不鼓励操控、骚扰或侵犯隐私。"))
-        messages.takeLast(20).forEach { (role, content) ->
-            payloadMessages.put(JSONObject().put("role", role).put("content", content))
+        messages.takeLast(20).forEachIndexed { index, (role, content) ->
+            val isLastUserMessage = index == messages.takeLast(20).lastIndex && role == "user"
+            if (isLastUserMessage && !imageDataUrl.isNullOrBlank()) {
+                val parts = JSONArray()
+                    .put(JSONObject().put("type", "text").put("text", content))
+                    .put(JSONObject().put("type", "image_url")
+                        .put("image_url", JSONObject().put("url", imageDataUrl)))
+                payloadMessages.put(JSONObject().put("role", role).put("content", parts))
+            } else {
+                payloadMessages.put(JSONObject().put("role", role).put("content", content))
+            }
         }
         val body = JSONObject()
             .put("model", model(context))
