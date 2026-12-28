@@ -154,7 +154,7 @@ class ScreenReaderService : AccessibilityService() {
         val lower = context.lowercase()
         val imageContext = descriptions.isNotEmpty() ||
             listOf("朋友圈", "照片", "图片", "相册", "个人主页", "个人资料", "封面", "photo", "image").any { it in lower }
-        if (!imageContext) return
+        if (!imageContext) { prefs.edit().putString("image_openers", "").apply(); return }
         val topic = when {
             listOf("旅行", "旅游", "海边", "山", "风景", "旅行").any { it in context } ->
                 listOf("照片里的风景很不错，这是哪里？", "你更喜欢这种自然风景，还是城市旅行？")
