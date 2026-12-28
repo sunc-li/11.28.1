@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">Grok Social AI 助手</string>
+    <string name="accessibility_service_label">Grok Social 屏幕文字辅助</string>
+    <string name="accessibility_service_description">仅在用户主动开启后读取当前界面可访问的非敏感文字，用于本机社交辅助分析。不会自动上传。</string>
+</resources>
