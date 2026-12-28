@@ -9,6 +9,7 @@ import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import com.suncli.groksocial.ai.LocalAiEngine
 import com.suncli.groksocial.ai.DeepSeekClient
+import com.suncli.groksocial.ai.RelationshipProfile
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -107,6 +108,7 @@ class ScreenReaderService : AccessibilityService() {
             delay(650)
             prefs.edit().putString("latest_analysis", "检测到聊天内容，正在分析…").apply()
             sendBroadcast(Intent(ACTION_ANALYSIS_UPDATED).setPackage(packageName))
+            RelationshipProfile.recordInteractionEvidence(this@ScreenReaderService, snapshot)
             val combinedContext = listOf(
                 snapshot,
                 prefs.getString("latest_ocr_text", "").orEmpty(),
