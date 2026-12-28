@@ -211,6 +211,17 @@ private fun GrokSocialApp() {
                             modifier = Modifier.fillMaxWidth()
                         ) { Text("3. 启动半透明顶部悬浮面板") }
                         OutlinedButton(
+                            onClick = { screenCaptureLauncher.launch(projectionManager.createScreenCaptureIntent()) },
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text("4. 授权当前屏幕 OCR（Android 系统会提示录屏）") }
+                        OutlinedButton(
+                            onClick = {
+                                context.stopService(Intent(context, ScreenOcrService::class.java))
+                                status = "屏幕 OCR 已停止"
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text("停止屏幕 OCR") }
+                        OutlinedButton(
                             onClick = { context.stopService(Intent(context, OverlayService::class.java)); status = "悬浮助手已停止" },
                             modifier = Modifier.fillMaxWidth()
                         ) { Text("关闭悬浮面板") }
