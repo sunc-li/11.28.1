@@ -198,7 +198,7 @@ class OverlayService : Service() {
                         val minH = (112 * density).toInt()
                         lp.width = (startW + (event.rawX - downX).toInt()).coerceIn(minW, screenWidth - (16 * density).toInt())
                         lp.height = (startH + (event.rawY - downY).toInt()).coerceIn(minH, (screenHeight * 0.72f).toInt())
-                        runCatching { windowManager?.updateViewLayout(panel, lp) }
+                        runCatching { panel?.let { windowManager?.updateViewLayout(it, lp) } }
                         return true
                     }
                     MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> return true
