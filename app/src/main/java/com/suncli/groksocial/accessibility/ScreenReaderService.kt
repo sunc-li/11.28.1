@@ -66,7 +66,12 @@ class ScreenReaderService : AccessibilityService() {
             }
             prefs.edit().putString("latest_analysis", "检测到聊天内容，正在本机分析…").apply()
             sendBroadcast(Intent(ACTION_ANALYSIS_UPDATED).setPackage(packageName))
-            runCatching { DeepSeekClient.analyze(this@ScreenReaderService, snapshot.takeLast(1800)) }
+            val combinedContext = listOf(
+                snapshot,
+                prefs.getString("latest_ocr_text", "").orEmpty(),
+                prefs.getString("latest_audio_text", "").orEmpty()
+            ).filter { it.isNotBlank() }.joinToString("\n")
+            runCatching { DeepSeekClient.analyze(this@ScreenReaderService, combinedContext.takeLast(6000)) }
                 .onSuccess { result ->
                     prefs.edit().putString("latest_analysis", result)
                         .putLong("analysis_at", System.currentTimeMillis()).apply()
