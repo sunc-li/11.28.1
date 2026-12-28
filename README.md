@@ -3,7 +3,7 @@
 Android 全局悬浮聊天军师。本版重点修复 DeepSeek 过度调用，并将主界面改为模块入口。
 
 ## 0.9.2 重点改进
-- DeepSeek 自动请求必须同时满足：聊天输入控件处于焦点状态、Android 输入法窗口（键盘）可见、云端分析开关已开启且 API Key 可用。
+- DeepSeek 自动请求必须同时满足：处于支持的聊天应用（微信、QQ、TIM、WhatsApp、Telegram、LINE、Messenger、Instagram、Discord、KakaoTalk、Signal、X 等）、聊天输入控件处于焦点状态、Android 输入法窗口（键盘）可见、云端分析开关已开启且 API Key 可用。
 - 浏览页面、切换应用、屏幕无障碍轮询、OCR轮询、闲置等待均不会单独触发云端模型请求。
 - 输入框/键盘关闭时取消待处理分析并清空云端授权状态；授权时间超过 5 秒自动失效，防止服务状态残留。
 - 闲置延续建议只使用本机规则，不调用 DeepSeek。
