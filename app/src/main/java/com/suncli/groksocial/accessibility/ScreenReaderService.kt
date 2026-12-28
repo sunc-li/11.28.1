@@ -159,7 +159,7 @@ class ScreenReaderService : AccessibilityService() {
         }
 
         val uiState = inspectUi(root)
-        val composeActive = uiState.inputFocused && uiState.keyboardVisible
+        val composeActive = isSupportedChatApp(sourcePackage) && uiState.inputFocused && uiState.keyboardVisible
         prefs.edit().putBoolean("input_focused", uiState.inputFocused)
             .putBoolean("keyboard_visible", uiState.keyboardVisible)
             .putBoolean("compose_active", composeActive)
@@ -335,6 +335,17 @@ class ScreenReaderService : AccessibilityService() {
             .sortedWith(compareBy<ChatLine> { it.top }.thenBy { kotlin.math.abs((it.left + it.right) / 2 - width / 2) })
             .firstOrNull()?.text.orEmpty()
         return unique to contact
+    }
+
+    private fun isSupportedChatApp(packageName: String): Boolean {
+        val supported = setOf(
+            "com.tencent.mm", "com.tencent.mobileqq", "com.tencent.tim",
+            "com.whatsapp", "org.telegram.messenger", "jp.naver.line.android",
+            "com.facebook.orca", "com.instagram.android", "com.discord",
+            "com.kakao.talk", "org.thoughtcrime.securesms", "com.twitter.android",
+            "com.x.android"
+        )
+        return packageName in supported
     }
 
     private fun isUiChrome(value: String): Boolean {
