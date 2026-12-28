@@ -56,7 +56,7 @@ class OverlayService : Service() {
                 else -> "等待识别聊天消息…\n请保持无障碍服务已开启。"
             }
             val relationship = RelationshipProfile.load(this@OverlayService)
-            val profileHeader = "人设：${relationship.personaName}  |  联系人：${relationship.contactName.ifBlank { "未选择" }}\\n关系阶段：${relationship.relationStage}  ·  亲近度参考：${relationship.warmthScore}/100\\n\\n"
+            val profileHeader = "人设：${relationship.personaName}  |  联系人：${relationship.contactName.ifBlank { "未选择" }}\\n关系阶段：${relationship.relationStage}  ·  亲近度参考：${relationship.warmthScore}/100\n近期线索：${getSharedPreferences("relationship_profile", MODE_PRIVATE).getString("contact_" + relationship.contactName.trim().lowercase().hashCode().toString() + "_evidence_latest", "暂无足够互动证据")}\n\n"
             content?.text = (profileHeader + text).take(2200)
             val replyLines = analysis.lines().filter {
                 it.trim().startsWith("自然：") || it.trim().startsWith("温和：") || it.trim().startsWith("轻松：")
