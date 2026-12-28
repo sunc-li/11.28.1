@@ -3,6 +3,8 @@ package com.suncli.groksocial.overlay
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.Service
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Intent
 import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
@@ -17,134 +19,158 @@ import android.view.View
 import android.view.WindowManager
 import android.widget.Button
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
+import android.widget.Toast
 import androidx.core.app.NotificationCompat
+import com.suncli.groksocial.accessibility.ScreenReaderService
 import kotlin.math.abs
 
-/** Semi-transparent top panel; touches outside it pass through to the app underneath. */
+/** Resizable, collapsible chat coach. The non-panel screen remains touch-through. */
 class OverlayService : Service() {
     private var windowManager: WindowManager? = null
     private var panel: LinearLayout? = null
+    private var body: LinearLayout? = null
     private var content: TextView? = null
+    private var suggestions: LinearLayout? = null
     private var params: WindowManager.LayoutParams? = null
+    private var collapsed = false
     private val handler = Handler(Looper.getMainLooper())
+    private var lastRenderedSuggestions = ""
 
     private val refresh = object : Runnable {
         override fun run() {
             val prefs = getSharedPreferences("local_screen_context", MODE_PRIVATE)
-            val result = prefs.getString("latest_analysis", null)
-            val latestText = prefs.getString("latest_text", null)
-            content?.text = when {
-                !result.isNullOrBlank() -> result.take(650)
-                !latestText.isNullOrBlank() -> "已识别聊天内容，正在整理建议…\n" + latestText.take(180)
+            val analysis = prefs.getString("latest_analysis", null).orEmpty()
+            val idle = prefs.getString("idle_openers", "").orEmpty()
+            val imageHints = prefs.getString("image_openers", "").orEmpty()
+            val inputFocused = prefs.getBoolean("input_focused", false)
+            val text = when {
+                analysis.isNotBlank() -> analysis
+                !prefs.getString("latest_text", null).isNullOrBlank() -> "已识别聊天内容，正在整理建议…"
                 else -> "等待识别聊天消息…\n请保持无障碍服务已开启。"
             }
-            handler.postDelayed(this, 700)
+            content?.text = text.take(2200)
+            val suggestionText = listOf(idle, imageHints).filter { it.isNotBlank() }.joinToString("\n")
+            if (suggestionText != lastRenderedSuggestions) {
+                lastRenderedSuggestions = suggestionText
+                renderSuggestions(suggestionText, inputFocused)
+            } else updateFillLabels(inputFocused)
+            handler.postDelayed(this, 650)
         }
     }
 
     override fun onCreate() {
         super.onCreate()
-        if (!Settings.canDrawOverlays(this)) {
-            stopSelf()
-            return
-        }
+        if (!Settings.canDrawOverlays(this)) { stopSelf(); return }
         startAsForegroundService()
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
         val density = resources.displayMetrics.density
-        val margin = (12 * density).toInt()
+        val screenWidth = resources.displayMetrics.widthPixels
+        val screenHeight = resources.displayMetrics.heightPixels
+        val dp = { value: Int -> (value * density).toInt() }
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding((14 * density).toInt(), (10 * density).toInt(), (14 * density).toInt(), (12 * density).toInt())
+            setPadding(dp(10), dp(6), dp(10), dp(7))
             background = GradientDrawable().apply {
-                setColor(0x66303038.toInt()) // about 60% transparent
-                cornerRadius = 18 * density
-                setStroke((1 * density).toInt(), 0x66FFFFFF)
+                setColor(0xD92B2B34.toInt())
+                cornerRadius = dp(16).toFloat()
+                setStroke(dp(1), 0x77FFFFFF)
             }
-            elevation = 12 * density
+            elevation = dp(10).toFloat()
         }
-
-        val header = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
+        val header = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         val title = TextView(this).apply {
-            text = "Grok Social · 聊天实时建议"
-            textSize = 14f
-            setTextColor(0xFFFFFFFF.toInt())
-            setTypeface(typeface, android.graphics.Typeface.BOLD)
-        }
-        header.addView(title, LinearLayout.LayoutParams(0, (38 * density).toInt(), 1f))
-        val close = Button(this).apply {
-            text = "×"
-            textSize = 18f
-            minWidth = (42 * density).toInt()
-            setPadding(0, 0, 0, 0)
-            setOnClickListener { stopSelf() }
-        }
-        header.addView(close, LinearLayout.LayoutParams((42 * density).toInt(), (38 * density).toInt()))
-        root.addView(header)
-
-        val hint = TextView(this).apply {
-            text = "拖动标题栏移动 · 点击 × 关闭"
-            textSize = 11f
-            setTextColor(0xCCFFFFFF.toInt())
-            setPadding(0, 0, 0, (6 * density).toInt())
-        }
-        root.addView(hint)
-
-        content = TextView(this).apply {
-            text = "等待识别聊天消息…"
+            text = "军师 · 实时建议"
             textSize = 13f
             setTextColor(0xFFFFFFFF.toInt())
-            setLineSpacing(2f, 1.05f)
-            maxLines = 7
+            setPadding(dp(4), 0, dp(4), 0)
         }
-        root.addView(content, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
-        ))
+        header.addView(title, LinearLayout.LayoutParams(0, dp(38), 1f))
+        val collapseButton = Button(this).apply {
+            text = "收起"; textSize = 10f; minWidth = dp(48); setPadding(0, 0, 0, 0)
+            setOnClickListener { setCollapsed(true) }
+        }
+        val close = Button(this).apply {
+            text = "×"; textSize = 18f; minWidth = dp(38); setPadding(0, 0, 0, 0)
+            setOnClickListener { stopSelf() }
+        }
+        header.addView(collapseButton, LinearLayout.LayoutParams(dp(48), dp(36)))
+        header.addView(close, LinearLayout.LayoutParams(dp(38), dp(36)))
+        root.addView(header)
+        attachDrag(header)
+
+        body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val hint = TextView(this).apply {
+            text = "面板外可直接操作底层应用 · 拖右下角可调整大小"
+            textSize = 10f; setTextColor(0xCCFFFFFF.toInt()); setPadding(dp(4), 0, 0, dp(4))
+        }
+        body!!.addView(hint)
+        val scroll = ScrollView(this).apply { isFillViewport = false }
+        content = TextView(this).apply {
+            text = "等待识别聊天消息…"
+            textSize = 12f; setTextColor(0xFFFFFFFF.toInt())
+            setLineSpacing(dp(2).toFloat(), 1.02f)
+            setPadding(dp(4), dp(2), dp(4), dp(5))
+        }
+        scroll.addView(content)
+        body!!.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
+        suggestions = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        body!!.addView(suggestions)
+        val resizeRow = LinearLayout(this).apply { gravity = Gravity.END }
+        val resize = TextView(this).apply {
+            text = "◢  调整大小"
+            textSize = 11f; setTextColor(0xFFFFFFFF.toInt())
+            setPadding(dp(12), dp(8), dp(4), dp(4))
+            background = GradientDrawable().apply {
+                setColor(0x553F82D7); cornerRadius = dp(8).toFloat()
+            }
+        }
+        resizeRow.addView(resize)
+        body!!.addView(resizeRow)
+        root.addView(body)
+        attachResize(resize, screenWidth, screenHeight, density)
 
         val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
-            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-        else WindowManager.LayoutParams.TYPE_PHONE
-        val windowParams = WindowManager.LayoutParams(
-            resources.displayMetrics.widthPixels - margin * 2,
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            type,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY else WindowManager.LayoutParams.TYPE_PHONE
+        val initialWidth = (screenWidth * 0.86f).toInt().coerceAtMost(screenWidth - dp(16))
+        val initialHeight = dp(250).coerceAtMost((screenHeight * 0.42f).toInt())
+        val lp = WindowManager.LayoutParams(
+            initialWidth, initialHeight, type,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-            x = 0
-            y = (38 * density).toInt()
+            x = 0; y = dp(24)
         }
+        params = lp
+        panel = root
+        try {
+            windowManager?.addView(root, lp)
+            getSharedPreferences("local_screen_context", MODE_PRIVATE).edit().putString("overlay_state", "running").apply()
+        } catch (error: Exception) {
+            panel = null
+            getSharedPreferences("local_screen_context", MODE_PRIVATE).edit()
+                .putString("overlay_state", "error: ${error.javaClass.simpleName}: ${error.message}").apply()
+            stopSelf(); return
+        }
+        handler.post(refresh)
+    }
 
-        header.setOnTouchListener(object : View.OnTouchListener {
-            private var downX = 0f
-            private var downY = 0f
-            private var startX = 0
-            private var startY = 0
+    private fun attachDrag(handle: View) {
+        handle.setOnTouchListener(object : View.OnTouchListener {
+            var downX = 0f; var downY = 0f; var startX = 0; var startY = 0
             override fun onTouch(v: View, event: MotionEvent): Boolean {
                 val lp = params ?: return false
                 when (event.action) {
-                    MotionEvent.ACTION_DOWN -> {
-                        downX = event.rawX
-                        downY = event.rawY
-                        startX = lp.x
-                        startY = lp.y
-                        return true
-                    }
+                    MotionEvent.ACTION_DOWN -> { downX = event.rawX; downY = event.rawY; startX = lp.x; startY = lp.y; return true }
                     MotionEvent.ACTION_MOVE -> {
-                        val dx = (event.rawX - downX).toInt()
-                        val dy = (event.rawY - downY).toInt()
-                        if (abs(dx) + abs(dy) > 8) {
-                            lp.x = startX + dx
-                            lp.y = (startY + dy).coerceAtLeast(0)
-                            runCatching { windowManager?.updateViewLayout(root, lp) }
-                        }
+                        lp.x = startX + (event.rawX - downX).toInt()
+                        lp.y = (startY + (event.rawY - downY).toInt()).coerceAtLeast(0)
+                        runCatching { windowManager?.updateViewLayout(panel, lp) }
                         return true
                     }
                     MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> return true
@@ -152,53 +178,117 @@ class OverlayService : Service() {
                 return false
             }
         })
+    }
 
-        params = windowParams
-        panel = root
-        try {
-            windowManager?.addView(root, windowParams)
-            getSharedPreferences("local_screen_context", MODE_PRIVATE).edit().putString("overlay_state", "running").apply()
-        } catch (error: Exception) {
-            panel = null
-            getSharedPreferences("local_screen_context", MODE_PRIVATE).edit().putString("overlay_state", "error: ${error.javaClass.simpleName}: ${error.message}").apply()
-            stopSelf()
-            return
+    private fun attachResize(handle: View, screenWidth: Int, screenHeight: Int, density: Float) {
+        handle.setOnTouchListener(object : View.OnTouchListener {
+            var downX = 0f; var downY = 0f; var startW = 0; var startH = 0
+            override fun onTouch(v: View, event: MotionEvent): Boolean {
+                val lp = params ?: return false
+                when (event.action) {
+                    MotionEvent.ACTION_DOWN -> { downX = event.rawX; downY = event.rawY; startW = lp.width; startH = lp.height; return true }
+                    MotionEvent.ACTION_MOVE -> {
+                        val minW = (220 * density).toInt()
+                        val minH = (112 * density).toInt()
+                        lp.width = (startW + (event.rawX - downX).toInt()).coerceIn(minW, screenWidth - (16 * density).toInt())
+                        lp.height = (startH + (event.rawY - downY).toInt()).coerceIn(minH, (screenHeight * 0.72f).toInt())
+                        runCatching { windowManager?.updateViewLayout(panel, lp) }
+                        return true
+                    }
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> return true
+                }
+                return false
+            }
+        })
+    }
+
+    private fun setCollapsed(value: Boolean) {
+        collapsed = value
+        body?.visibility = if (value) View.GONE else View.VISIBLE
+        panel?.let { view ->
+            params?.let { lp ->
+                lp.height = if (value) (48 * resources.displayMetrics.density).toInt()
+                    else (250 * resources.displayMetrics.density).toInt()
+                runCatching { windowManager?.updateViewLayout(view, lp) }
+            }
         }
-        handler.post(refresh)
+        panel?.let { root ->
+            val header = root.getChildAt(0) as? LinearLayout
+            val button = header?.getChildAt(1) as? Button
+            button?.text = if (value) "展开" else "收起"
+            button?.setOnClickListener { setCollapsed(!collapsed) }
+        }
+    }
+
+    private fun renderSuggestions(raw: String, inputFocused: Boolean) {
+        val container = suggestions ?: return
+        container.removeAllViews()
+        val density = resources.displayMetrics.density
+        val lines = raw.lines().map { it.trim() }.filter { it.isNotBlank() }.take(4)
+        if (lines.isEmpty()) return
+        val title = TextView(this).apply {
+            text = "可选开场 / 破冰话题"; textSize = 11f; setTextColor(0xFFE6C98A.toInt())
+            setPadding(0, (4 * density).toInt(), 0, (2 * density).toInt())
+        }
+        container.addView(title)
+        lines.forEach { line ->
+            val message = line.removePrefix("•").removePrefix("-").trim()
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+            val text = TextView(this).apply {
+                this.text = message; textSize = 11f; setTextColor(0xFFFFFFFF.toInt())
+                maxLines = 3; setPadding(0, (3 * density).toInt(), (4 * density).toInt(), (3 * density).toInt())
+            }
+            row.addView(text, LinearLayout.LayoutParams(0, -2, 1f))
+            val copy = Button(this).apply {
+                this.text = "复制"; textSize = 10f; minWidth = (48 * density).toInt(); setPadding(0, 0, 0, 0)
+                setOnClickListener { copyText(message) }
+            }
+            row.addView(copy)
+            val fill = Button(this).apply {
+                this.text = if (inputFocused) "填入" else "复制后粘贴"
+                textSize = 10f; minWidth = (62 * density).toInt(); setPadding(0, 0, 0, 0)
+                setOnClickListener {
+                    val ok = ScreenReaderService.fillFocusedInput(this@OverlayService, message)
+                    if (!ok) copyText(message)
+                    else Toast.makeText(this@OverlayService, "已尝试填入输入框；请检查后自行发送", Toast.LENGTH_SHORT).show()
+                }
+            }
+            row.addView(fill)
+            container.addView(row)
+        }
+    }
+
+    private fun updateFillLabels(inputFocused: Boolean) {
+        // The action remains available even if the target app does not expose editable fields.
+    }
+
+    private fun copyText(value: String) {
+        val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+        clipboard.setPrimaryClip(ClipData.newPlainText("Grok Social 回复建议", value))
+        Toast.makeText(this, "已复制，可以粘贴到聊天输入框", Toast.LENGTH_SHORT).show()
     }
 
     private fun startAsForegroundService() {
         val channelId = "grok_social_overlay"
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val channel = NotificationChannel(
-                channelId, "悬浮聊天助手", NotificationManager.IMPORTANCE_LOW
-            ).apply { description = "保持聊天分析悬浮面板运行" }
-            getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
+            getSystemService(NotificationManager::class.java).createNotificationChannel(
+                NotificationChannel(channelId, "悬浮聊天助手", NotificationManager.IMPORTANCE_LOW)
+            )
         }
         val notification = NotificationCompat.Builder(this, channelId)
             .setSmallIcon(android.R.drawable.ic_dialog_info)
             .setContentTitle("Grok Social 正在运行")
-            .setContentText("聊天分析悬浮面板已开启")
-            .setOngoing(true)
-            .setPriority(NotificationCompat.PRIORITY_LOW)
-            .build()
-        if (Build.VERSION.SDK_INT >= 34) {
-            startForeground(
-                1108, notification,
-                android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
-            )
-        } else {
-            startForeground(1108, notification)
-        }
+            .setContentText("可调整大小的聊天建议面板已开启")
+            .setOngoing(true).setPriority(NotificationCompat.PRIORITY_LOW).build()
+        if (Build.VERSION.SDK_INT >= 34) startForeground(1108, notification,
+            android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+        else startForeground(1108, notification)
     }
 
     override fun onDestroy() {
         handler.removeCallbacks(refresh)
         panel?.let { view -> runCatching { windowManager?.removeView(view) } }
-        panel = null
-        content = null
-        params = null
-        windowManager = null
+        panel = null; content = null; body = null; suggestions = null; params = null; windowManager = null
         stopForeground(STOP_FOREGROUND_REMOVE)
         super.onDestroy()
     }
