@@ -118,7 +118,7 @@ class ScreenOcrService : Service() {
                                     val attribution = MessageAttribution.classify(
                                         bounds.left, bounds.right, screenWidth
                                     )
-                                    "[${attribution.sender.label}·置信度${attribution.confidence}]：$value"
+                                    "${attribution.sender.label}：$value"
                                 }
                             }
                         val text = directionalLines.distinct().joinToString("\n")
