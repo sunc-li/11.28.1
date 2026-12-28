@@ -83,7 +83,14 @@ object LocalAiEngine {
             appendLine(assessment)
             appendLine()
             appendLine("【回复候选】")
-            appendLine("自然：$natural")
+            val tailoredNatural = when {
+                relationship.personaName.contains("幽默") -> if (boundary) natural else "我认真听着呢，不过先让我确认一下：你最在意的是哪一点？"
+                relationship.personaName.contains("成熟") -> if (boundary) natural else "我理解你的意思，我们可以把重点说清楚，再看怎么处理。"
+                relationship.personaName.contains("温柔") -> if (boundary) natural else "谢谢你愿意告诉我这些，我想先理解你的感受。"
+                relationship.personaName.contains("自信") -> if (boundary) natural else "我愿意继续了解你，也尊重彼此舒服的节奏。"
+                else -> natural
+            }
+            appendLine("自然：$tailoredNatural")
             appendLine("温和：$warm")
             appendLine("轻松：$light")
             appendLine()
@@ -92,6 +99,9 @@ object LocalAiEngine {
             appendLine("联系人：${relationship.contactName.ifBlank { "未命名联系人" }}；阶段：${relationship.relationStage}")
             appendLine("亲近度参考：${relationship.warmthScore}/100（你手动设定的主观参考，不是对方好感概率）")
             appendLine("建议：$relationshipStageHint")
+            val recentEvidence = context.getSharedPreferences("relationship_profile", Context.MODE_PRIVATE)
+                .getString("latest_relationship_evidence", "").orEmpty()
+            if (recentEvidence.isNotBlank()) appendLine("近期互动线索：$recentEvidence")
             if (relationship.contactNotes.isNotBlank()) appendLine("联系人资料备注：${relationship.contactNotes.take(220)}")
             appendLine()
             appendLine("【判断边界】")
