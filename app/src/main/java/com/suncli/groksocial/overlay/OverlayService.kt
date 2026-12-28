@@ -24,6 +24,7 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.core.app.NotificationCompat
 import com.suncli.groksocial.accessibility.ScreenReaderService
+import com.suncli.groksocial.ai.RelationshipProfile
 import kotlin.math.abs
 
 /** Resizable, collapsible chat coach. The non-panel screen remains touch-through. */
@@ -54,7 +55,9 @@ class OverlayService : Service() {
                 !prefs.getString("latest_text", null).isNullOrBlank() -> "已识别聊天内容，正在整理建议…"
                 else -> "等待识别聊天消息…\n请保持无障碍服务已开启。"
             }
-            content?.text = text.take(2200)
+            val relationship = RelationshipProfile.load(this@OverlayService)
+            val profileHeader = "人设：${relationship.personaName}  |  联系人：${relationship.contactName.ifBlank { "未选择" }}\\n关系阶段：${relationship.relationStage}  ·  亲近度参考：${relationship.warmthScore}/100\\n\\n"
+            content?.text = (profileHeader + text).take(2200)
             val replyLines = analysis.lines().filter {
                 it.trim().startsWith("自然：") || it.trim().startsWith("温和：") || it.trim().startsWith("轻松：")
             }.map { it.substringAfter("：").trim() }
