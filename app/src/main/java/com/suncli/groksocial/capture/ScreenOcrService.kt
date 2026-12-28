@@ -24,6 +24,7 @@ import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.chinese.ChineseTextRecognizerOptions
 import com.suncli.groksocial.ai.DeepSeekClient
+import com.suncli.groksocial.accessibility.MessageAttribution
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -114,12 +115,10 @@ class ScreenOcrService : Service() {
                                     value.contains("开启截图识别") || value.contains("关闭截图识别")) {
                                     null
                                 } else {
-                                    val side = when {
-                                        bounds.centerX() < screenWidth * 0.46f -> "对方"
-                                        bounds.centerX() > screenWidth * 0.54f -> "我"
-                                        else -> "消息方向不明"
-                                    }
-                                    "$side：$value"
+                                    val attribution = MessageAttribution.classify(
+                                        bounds.left, bounds.right, screenWidth
+                                    )
+                                    "[${attribution.sender.label}·置信度${attribution.confidence}]：$value"
                                 }
                             }
                         val text = directionalLines.distinct().joinToString("\n")
