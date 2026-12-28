@@ -1,27 +1,41 @@
 # Grok Social AI 助手
 
-一个采用 Kotlin + Jetpack Compose 构建的原生 Android 社交沟通辅助应用。
+一个采用 Kotlin + Jetpack Compose 构建的原生 Android 社交沟通辅助应用，采用可扩展模块结构。
 
-## 当前基础版本
-- 模块化功能注册接口（`core:feature-api`），便于持续增加独立功能。
-- Compose 主界面与本地聊天记录查看、清空。
-- 用户主动开启 Android 无障碍服务后，读取当前窗口可访问的非输入框文字；过滤密码/可编辑字段，不上传服务器。
-- 用户授权悬浮窗权限后显示悬浮助手入口。
-- GitHub Actions 自动构建 Debug APK 并保存为构建产物。
+## 已实现
+- 原生 Android 应用外壳与独立 core:feature-api 功能注册接口。
+- AI 对话：支持 xAI Grok 默认地址，以及兼容 OpenAI Chat Completions 的 HTTPS 服务。
+- AI 服务配置：用户在应用内填写 endpoint、model、API Key；密钥使用 Android Keystore AES-GCM 加密后保存在本机。
+- 本地聊天记录：查看、编辑用户消息、删除单条记录、清空全部记录。
+- 社交沟通快捷场景：对话复盘、模拟练习、表达润色提示模板。
+- 屏幕文字辅助：只有用户在 Android 系统设置中主动启用无障碍服务后才读取非输入框文字；内容只保存在本机，可查看和清除。
+- 悬浮助手：用户单独授予悬浮窗权限后显示入口，点击可返回应用。
+- GitHub Actions 自动构建 Debug APK 并上传构建产物。
 
-## 架构扩展
-新增功能建议采用独立 Gradle module，并实现 `FeatureModule`；通过应用层注册表登记。网络 AI、语音、同步等能力应作为独立适配层，避免与 UI 和本地数据耦合。
+## AI 服务配置
+1. 安装 APK 并打开应用。
+2. 进入“AI 服务设置”。
+3. 默认 xAI endpoint 为 https://api.x.ai/v1/chat/completions，模型默认 grok-3-mini。
+4. 填入你自己的 API Key 并保存。
+5. 可替换为其他兼容 OpenAI Chat Completions 的 HTTPS endpoint 与模型名称。
 
-## 构建
-需要 JDK 17、Android SDK 35 和 Gradle 8.9：
+API Key 不应写入源码、GitHub 仓库或聊天消息。应用使用 Android Keystore 对本地密钥加密；用户发送对话后，所选聊天内容会传输到配置的 AI 服务以生成回复。网络连接只允许 HTTPS。
+
+## 权限与隐私
+- 网络权限仅用于向用户配置的 AI 服务发送请求。
+- 无障碍服务默认关闭；用户必须在 Android 系统设置中主动授权。服务过滤可编辑/密码字段，并将可访问文字保存在本机。
+- 悬浮窗权限需用户单独授权。
+- 聊天记录、屏幕上下文和 API Key 均保存在本机；卸载应用会清除应用私有数据。
+- 屏幕文字不会自动附加到 AI 请求，用户需要自行复制到输入框后发送。
+
+## 架构与构建
+新增功能建议放入独立 Gradle module，并实现 FeatureModule，通过应用层注册表登记。AI 网络适配与 UI 分离，便于以后增加模型供应商、语音、图片和同步模块。
+
+构建环境：JDK 17、Android SDK 35、Gradle 8.9。
 ```bash
 gradle --no-daemon :app:assembleDebug
 ```
-APK 输出：`app/build/outputs/apk/debug/app-debug.apk`
+APK 输出：app/build/outputs/apk/debug/app-debug.apk
 
-## 隐私与安全
-- 屏幕文字读取不是默认开启；必须由用户在 Android 系统无障碍设置中主动授权。
-- 屏幕文字仅保存在本地应用偏好设置中，不自动上传。
-- 不读取密码/可编辑输入框。
-- 悬浮窗需要用户单独授予系统权限。
-- 当前对话回复为本地占位提示，尚未连接真实 AI API；接入服务前需要明确配置提供商与密钥管理方案。
+## 当前验证边界
+GitHub Actions 可验证编译与 APK 打包；仍需在真实 Android 设备上验证不同厂商的无障碍服务、悬浮窗权限和实际 AI 服务商账号/额度。Debug APK 不是 Google Play 发布签名版本。
