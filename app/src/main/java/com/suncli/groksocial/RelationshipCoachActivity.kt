@@ -26,15 +26,16 @@ class RelationshipCoachActivity : ComponentActivity() {
 private fun RelationshipCoachScreen() {
     val context = LocalContext.current
     var profile by remember { mutableStateOf(RelationshipProfile.load(context)) }
-    var contact by remember { mutableStateOf(profile.contactName) }
+    var contactInput by remember { mutableStateOf(profile.contactName) }
+    var activeContact by remember { mutableStateOf(profile.contactName) }
     var draft by remember { mutableStateOf("") }
-    var history by remember { mutableStateOf(RelationshipJournal.messages(context, contact)) }
-    var journalSummary by remember { mutableStateOf(RelationshipJournal.summary(context, contact)) }
+    var history by remember { mutableStateOf(RelationshipJournal.messages(context, activeContact)) }
+    var journalSummary by remember { mutableStateOf(RelationshipJournal.summary(context, activeContact)) }
 
-    LaunchedEffect(contact) {
-        if (contact.isNotBlank()) RelationshipJournal.start(context, contact)
-        history = RelationshipJournal.messages(context, contact)
-        journalSummary = RelationshipJournal.summary(context, contact)
+    LaunchedEffect(Unit) {
+        if (activeContact.isNotBlank()) RelationshipJournal.start(context, activeContact)
+        history = RelationshipJournal.messages(context, activeContact)
+        journalSummary = RelationshipJournal.summary(context, activeContact)
     }
 
     MaterialTheme(colorScheme = darkColorScheme()) {
@@ -43,19 +44,20 @@ private fun RelationshipCoachScreen() {
                 navigationIcon = { TextButton(onClick = { (context as? RelationshipCoachActivity)?.finish() }) { Text("返回") } })
         }) { padding ->
             Column(Modifier.fillMaxSize().padding(padding).padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedTextField(contact, { contact = it }, label = { Text("联系人昵称") },
+                OutlinedTextField(contactInput, { contactInput = it }, label = { Text("联系人昵称") },
                     modifier = Modifier.fillMaxWidth(), singleLine = true)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(onClick = {
-                        if (contact.isNotBlank()) {
-                            profile = RelationshipProfile.switchContact(context, profile, contact.trim())
-                            contact = profile.contactName
-                            RelationshipJournal.start(context, contact)
-                            history = RelationshipJournal.messages(context, contact)
-                            journalSummary = RelationshipJournal.summary(context, contact)
+                        if (contactInput.isNotBlank()) {
+                            profile = RelationshipProfile.switchContact(context, profile, contactInput.trim())
+                            activeContact = profile.contactName
+                            contactInput = activeContact
+                            RelationshipJournal.start(context, activeContact)
+                            history = RelationshipJournal.messages(context, activeContact)
+                            journalSummary = RelationshipJournal.summary(context, activeContact)
                         }
-                    }, enabled = contact.isNotBlank()) { Text("切换/新建档案") }
-                    OutlinedButton(onClick = { journalSummary = RelationshipJournal.summary(context, contact) }) { Text("刷新档案") }
+                    }, enabled = contactInput.isNotBlank()) { Text("切换/新建档案") }
+                    OutlinedButton(onClick = { journalSummary = RelationshipJournal.summary(context, activeContact) }) { Text("刷新档案") }
                 }
                 Card(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(12.dp)) {
@@ -79,11 +81,11 @@ private fun RelationshipCoachScreen() {
                 OutlinedTextField(draft, { draft = it }, label = { Text("告诉军师你们的进展、经历或问题") },
                     modifier = Modifier.fillMaxWidth(), minLines = 2, maxLines = 4)
                 Button(onClick = {
-                    RelationshipJournal.respond(context, contact, draft)
+                    RelationshipJournal.respond(context, activeContact, draft)
                     draft = ""
-                    history = RelationshipJournal.messages(context, contact)
-                    journalSummary = RelationshipJournal.summary(context, contact)
-                }, enabled = contact.isNotBlank() && draft.isNotBlank(), modifier = Modifier.fillMaxWidth()) {
+                    history = RelationshipJournal.messages(context, activeContact)
+                    journalSummary = RelationshipJournal.summary(context, activeContact)
+                }, enabled = activeContact.isNotBlank() && draft.isNotBlank(), modifier = Modifier.fillMaxWidth()) {
                     Text("发送并保存关系进度")
                 }
             }
