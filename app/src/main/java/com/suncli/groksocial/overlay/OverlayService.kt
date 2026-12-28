@@ -44,32 +44,52 @@ class OverlayService : Service() {
     private val refresh = object : Runnable {
         override fun run() {
             val prefs = getSharedPreferences("local_screen_context", MODE_PRIVATE)
-            val analysis = prefs.getString("latest_analysis", null).orEmpty()
+            val analysis = prefs.getString("latest_analysis", "").orEmpty()
             val idle = prefs.getString("idle_openers", "").orEmpty()
-            val imageHints = prefs.getString("image_openers", "").orEmpty()
+            val mode = prefs.getString("suggestion_mode", "reply").orEmpty()
             val inputFocused = prefs.getBoolean("input_focused", false)
             val recognitionOn = prefs.getBoolean("manual_screen_recognition", false)
-            screenRecognitionButton?.text = if (recognitionOn) "关闭识别" else "开启识别"
+            screenRecognitionButton?.text = if (recognitionOn) "关闭截图识别" else "开启截图识别"
+
+            val relationship = RelationshipProfile.load(this@OverlayService)
+            val detectedContact = prefs.getString("contact_display_name", "").orEmpty()
+            val visibleContact = detectedContact.ifBlank { relationship.contactName.ifBlank { "正在识别…" } }
+            val captureState = prefs.getString("capture_state", "等待读取当前聊天窗口").orEmpty()
+            val profileHeader = "当前聊天：$visibleContact\n人设：${relationship.personaName} · 关系阶段：${relationship.relationStage}\n识别状态：$captureState\n\n"
             val text = when {
                 analysis.isNotBlank() -> analysis
-                !prefs.getString("latest_text", null).isNullOrBlank() -> "已识别聊天内容，正在整理建议…"
-                else -> "等待识别聊天消息…\n请保持无障碍服务已开启。"
+                !prefs.getString("latest_text", null).isNullOrBlank() -> "已读取到聊天内容，正在分析最新消息…"
+                else -> "暂时没有读取到聊天文字。请确认已开启本应用的无障碍权限；若聊天软件不开放文字，可单独开启截图识别。"
             }
-            val relationship = RelationshipProfile.load(this@OverlayService)
-            val profileHeader = "人设：${relationship.personaName}  |  联系人：${relationship.contactName.ifBlank { "未选择" }}\n关系阶段：${relationship.relationStage}  ·  亲近度参考：${relationship.warmthScore}/100\n近期线索：${getSharedPreferences("relationship_profile", MODE_PRIVATE).getString("contact_" + relationship.contactName.trim().lowercase().hashCode().toString() + "_evidence_latest", "暂无足够互动证据")}\n\n"
-            content?.text = (profileHeader + text).take(2200)
-            val replyLines = analysis.lines().filter {
-                it.trim().startsWith("自然：") || it.trim().startsWith("温和：") || it.trim().startsWith("轻松：")
-            }.map { it.substringAfter("：").trim() }
-            val suggestionText = (replyLines + idle.lines() + imageHints.lines())
-                .filter { it.isNotBlank() }.distinct().joinToString("\n")
+            content?.text = (profileHeader + text).take(2600)
+
+            val source = if (mode == "idle" && idle.isNotBlank()) idle else analysis
+            val suggestionLines = extractSuggestionLines(source)
+            val title = if (mode == "idle" && idle.isNotBlank()) {
+                "对方超过10秒未发新消息 · 自然延续话题"
+            } else {
+                "针对对方最新消息 · 回复建议"
+            }
+            val suggestionText = suggestionLines.joinToString("\n")
             if (suggestionText != lastRenderedSuggestions) {
                 lastRenderedSuggestions = suggestionText
-                renderSuggestions(suggestionText, inputFocused)
+                renderSuggestions(suggestionText, inputFocused, title)
             } else updateFillLabels(inputFocused)
             handler.postDelayed(this, 650)
         }
     }
+
+    private fun extractSuggestionLines(raw: String): List<String> {
+        val accepted = listOf("自然：", "自然:", "温和：", "温和:", "轻松：", "轻松:",
+            "关心：", "关心:", "回复：", "回复:")
+        return raw.lines().map { it.trim().removePrefix("-").removePrefix("*").trim() }
+            .filter { line -> accepted.any { line.startsWith(it) } }
+            .map { line -> line.substringAfter("：").substringAfterIfNeeded(":").trim() }
+            .filter { it.isNotBlank() }.distinct().take(6)
+    }
+
+    private fun String.substringAfterIfNeeded(delimiter: String): String =
+        if (startsWith(delimiter)) substringAfter(delimiter) else this
 
     override fun onCreate() {
         super.onCreate()
@@ -101,7 +121,7 @@ class OverlayService : Service() {
         header.addView(title, LinearLayout.LayoutParams(0, dp(38), 1f))
         screenRecognitionButton = Button(this).apply {
             text = if (getSharedPreferences("local_screen_context", MODE_PRIVATE)
-                    .getBoolean("manual_screen_recognition", false)) "关闭识别" else "开启识别"
+                    .getBoolean("manual_screen_recognition", false)) "关闭截图识别" else "开启截图识别"
             textSize = 10f; minWidth = dp(70); setPadding(0, 0, 0, 0)
             setOnClickListener {
                 val prefs = getSharedPreferences("local_screen_context", MODE_PRIVATE)
@@ -110,8 +130,8 @@ class OverlayService : Service() {
                     prefs.edit().putBoolean("manual_screen_recognition", false)
                         .putString("ocr_state", "你已手动关闭屏幕识别；悬浮助手继续运行").apply()
                     stopService(Intent(this@OverlayService, com.suncli.groksocial.capture.ScreenOcrService::class.java))
-                    text = "开启识别"
-                    Toast.makeText(this@OverlayService, "屏幕识别已关闭，助手仍在运行", Toast.LENGTH_SHORT).show()
+                    text = "开启截图识别"
+                    Toast.makeText(this@OverlayService, "截图识别已关闭；无障碍聊天文字读取仍独立运行", Toast.LENGTH_SHORT).show()
                 } else {
                     val launch = Intent(this@OverlayService, com.suncli.groksocial.MainActivity::class.java).apply {
                         action = com.suncli.groksocial.MainActivity.ACTION_REQUEST_SCREEN_CAPTURE
@@ -261,14 +281,14 @@ class OverlayService : Service() {
         }
     }
 
-    private fun renderSuggestions(raw: String, inputFocused: Boolean) {
+    private fun renderSuggestions(raw: String, inputFocused: Boolean, titleText: String) {
         val container = suggestions ?: return
         container.removeAllViews()
         val density = resources.displayMetrics.density
         val lines = raw.lines().map { it.trim() }.filter { it.isNotBlank() }.take(8)
         if (lines.isEmpty()) return
         val title = TextView(this).apply {
-            text = "可选开场 / 破冰话题"; textSize = 11f; setTextColor(0xFFE6C98A.toInt())
+            text = titleText; textSize = 11f; setTextColor(0xFFE6C98A.toInt())
             setPadding(0, (4 * density).toInt(), 0, (2 * density).toInt())
         }
         container.addView(title)
