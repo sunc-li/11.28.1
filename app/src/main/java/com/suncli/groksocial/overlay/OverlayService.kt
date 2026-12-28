@@ -38,6 +38,7 @@ class OverlayService : Service() {
     private var expandedHeight = 0
     private val handler = Handler(Looper.getMainLooper())
     private var lastRenderedSuggestions = ""
+    private var screenRecognitionButton: Button? = null
 
     private val refresh = object : Runnable {
         override fun run() {
@@ -46,6 +47,8 @@ class OverlayService : Service() {
             val idle = prefs.getString("idle_openers", "").orEmpty()
             val imageHints = prefs.getString("image_openers", "").orEmpty()
             val inputFocused = prefs.getBoolean("input_focused", false)
+            val recognitionOn = prefs.getBoolean("manual_screen_recognition", false)
+            screenRecognitionButton?.text = if (recognitionOn) "关闭识别" else "开启识别"
             val text = when {
                 analysis.isNotBlank() -> analysis
                 !prefs.getString("latest_text", null).isNullOrBlank() -> "已识别聊天内容，正在整理建议…"
@@ -93,6 +96,29 @@ class OverlayService : Service() {
             setPadding(dp(4), 0, dp(4), 0)
         }
         header.addView(title, LinearLayout.LayoutParams(0, dp(38), 1f))
+        screenRecognitionButton = Button(this).apply {
+            text = if (getSharedPreferences("local_screen_context", MODE_PRIVATE)
+                    .getBoolean("manual_screen_recognition", false)) "关闭识别" else "开启识别"
+            textSize = 10f; minWidth = dp(70); setPadding(0, 0, 0, 0)
+            setOnClickListener {
+                val prefs = getSharedPreferences("local_screen_context", MODE_PRIVATE)
+                val active = prefs.getBoolean("manual_screen_recognition", false)
+                if (active) {
+                    prefs.edit().putBoolean("manual_screen_recognition", false)
+                        .putString("ocr_state", "你已手动关闭屏幕识别；悬浮助手继续运行").apply()
+                    stopService(Intent(this@OverlayService, com.suncli.groksocial.capture.ScreenOcrService::class.java))
+                    text = "开启识别"
+                    Toast.makeText(this@OverlayService, "屏幕识别已关闭，助手仍在运行", Toast.LENGTH_SHORT).show()
+                } else {
+                    val launch = Intent(this@OverlayService, com.suncli.groksocial.MainActivity::class.java).apply {
+                        action = com.suncli.groksocial.MainActivity.ACTION_REQUEST_SCREEN_CAPTURE
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                    }
+                    startActivity(launch)
+                }
+            }
+        }
+        header.addView(screenRecognitionButton, LinearLayout.LayoutParams(dp(76), dp(36)))
         val collapseButton = Button(this).apply {
             text = "收起"; textSize = 10f; minWidth = dp(48); setPadding(0, 0, 0, 0)
             setOnClickListener { setCollapsed(true) }
@@ -305,7 +331,7 @@ class OverlayService : Service() {
     override fun onDestroy() {
         handler.removeCallbacks(refresh)
         panel?.let { view -> runCatching { windowManager?.removeView(view) } }
-        panel = null; content = null; body = null; suggestions = null; params = null; windowManager = null
+        panel = null; content = null; body = null; suggestions = null; screenRecognitionButton = null; params = null; windowManager = null
         stopForeground(STOP_FOREGROUND_REMOVE)
         super.onDestroy()
     }
