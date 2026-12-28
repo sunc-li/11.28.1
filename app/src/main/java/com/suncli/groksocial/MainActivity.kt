@@ -110,6 +110,7 @@ private fun GrokSocialApp(requestScreenCapture: Boolean = false) {
     val screenCaptureLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
+        val launchedFromOverlay = requestScreenCapture
         if (result.resultCode == android.app.Activity.RESULT_OK && result.data != null) {
             val captureIntent = Intent(context, ScreenOcrService::class.java).apply {
                 putExtra(ScreenOcrService.EXTRA_RESULT_CODE, result.resultCode)
@@ -126,6 +127,7 @@ private fun GrokSocialApp(requestScreenCapture: Boolean = false) {
             status = "你取消了屏幕捕获授权，OCR 未启动"
         }
         (context as? MainActivity)?.clearCaptureRequest()
+        if (launchedFromOverlay) (context as? MainActivity)?.finish()
     }
 
     LaunchedEffect(requestScreenCapture) {
