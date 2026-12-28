@@ -63,6 +63,12 @@ private fun RelationshipCoachScreen() {
                     Column(Modifier.padding(12.dp)) {
                         Text("长期关系档案", style = MaterialTheme.typography.titleMedium)
                         Text(journalSummary, style = MaterialTheme.typography.bodySmall)
+                        Button(onClick = {
+                            RelationshipJournal.confirm(context, activeContact)
+                            journalSummary = RelationshipJournal.summary(context, activeContact)
+                        }, enabled = activeContact.isNotBlank(), modifier = Modifier.fillMaxWidth()) {
+                            Text("我已核对以上资料，确认保存")
+                        }
                     }
                 }
                 Text("你可以主动汇报进展。军师会逐步追问缺失资料，并将你的回答保存在本机。", style = MaterialTheme.typography.bodySmall)
