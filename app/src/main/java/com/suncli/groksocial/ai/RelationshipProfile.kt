@@ -73,6 +73,29 @@ object RelationshipProfile {
         return load(context)
     }
 
+
+    fun recordInteractionEvidence(context: Context, chatText: String) {
+        val normalized = chatText.trim().takeLast(5000)
+        if (normalized.isBlank()) return
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val fingerprint = normalized.hashCode().toString()
+        if (prefs.getString("last_evidence_fingerprint", "") == fingerprint) return
+        val boundary = listOf("不要联系", "别联系", "不想聊", "不舒服", "拒绝", "停止", "别这样").any { it in normalized }
+        val positive = listOf("想你", "喜欢你", "爱你", "想见你", "约吗", "一起去", "亲爱的", "宝贝", "❤️", "😘").any { it in normalized }
+        val engagement = listOf("你呢", "为什么", "怎么想", "哪天", "什么时候", "最近怎么样", "哈哈", "😂").any { it in normalized }
+        val signal = when {
+            boundary -> "边界/压力线索：当前可见对话中出现拒绝或不适表达。建议暂停推进并尊重边界。"
+            positive && engagement -> "积极互动线索：出现亲近表达及延续交流线索。仍需结合发言者和长期互动判断。"
+            positive -> "亲近表达线索：当前对话出现亲昵称呼或积极表达；不能据此直接推断关系承诺。"
+            engagement -> "互动延续线索：出现提问或轻松交流表达；还不足以判断好感程度。"
+            else -> "当前片段缺少明确关系信号，暂不调整关系判断。"
+        }
+        prefs.edit().putString("last_evidence_fingerprint", fingerprint)
+            .putString("latest_relationship_evidence", signal)
+            .putString("relationship_evidence_contact", load(context).contactName)
+            .putLong("relationship_evidence_at", System.currentTimeMillis()).apply()
+    }
+
     fun buildPromptContext(context: Context): String {
         val p = load(context)
         return buildString {
@@ -88,6 +111,9 @@ object RelationshipProfile {
             appendLine("关系阶段：${p.relationStage}")
             appendLine("我手动评估的亲近度：${p.warmthScore}/100（主观参考值，不是系统测得的好感概率）")
             if (p.contactNotes.isNotBlank()) appendLine("已知事实/互动记录：${p.contactNotes}")
+            val evidence = context.getSharedPreferences("relationship_profile", Context.MODE_PRIVATE)
+                .getString("latest_relationship_evidence", "").orEmpty()
+            if (evidence.isNotBlank()) appendLine("最近可见互动线索：$evidence")
             appendLine("请结合上述资料定制表达。将事实、推测和未知分开；不能把亲近度分数当作对方真实好感。给出低压力、尊重对方选择的下一步建议。")
         }
     }
