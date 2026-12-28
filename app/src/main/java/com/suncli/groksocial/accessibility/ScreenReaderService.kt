@@ -167,7 +167,9 @@ class ScreenReaderService : AccessibilityService() {
             .apply()
         if (!composeActive && lastComposeActive) {
             // Stop only cloud-authorized work. Keep the offline analysis visible and usable.
-            analysisGeneration++; analysisJob?.cancel(); idleGeneration++; idleJob?.cancel()
+            // Do not cancel the local analysis job. It may still be preparing the
+            // offline result; the cloud gate is checked after that result is published.
+            idleGeneration++; idleJob?.cancel()
             mainHandler.removeCallbacks(idleCheck)
             prefs.edit().putString("idle_openers", "")
                 .putString("analysis_state", "local_only")
