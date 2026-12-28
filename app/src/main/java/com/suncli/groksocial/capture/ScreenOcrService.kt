@@ -100,6 +100,7 @@ class ScreenOcrService : Service() {
                             // OCR supplements the existing accessibility context; do not overwrite it.
                             val combined = listOf(
                                 prefs.getString("latest_text", "").orEmpty(),
+                                prefs.getString("latest_audio_text", "").orEmpty(),
                                 "[屏幕 OCR] $text"
                             ).filter { it.isNotBlank() }.joinToString("\n")
                             CoroutineScope(Dispatchers.IO).launch {
