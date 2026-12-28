@@ -252,7 +252,7 @@ class ScreenReaderService : AccessibilityService() {
             RelationshipProfile.recordInteractionEvidence(this@ScreenReaderService, snapshot)
             if (!prefs.getBoolean("compose_active", false)) return@launch
             val combinedContext = listOf(
-                "[当前聊天窗口文字，按左右位置标注说话人]",
+                "[当前聊天窗口文字，按本地消息归属规则标注说话人]",
                 snapshot,
                 "[补充OCR文字]",
                 prefs.getString("latest_ocr_text", "").orEmpty()
