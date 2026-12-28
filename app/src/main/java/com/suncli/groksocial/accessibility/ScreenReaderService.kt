@@ -2,13 +2,14 @@ package com.suncli.groksocial.accessibility
 
 import android.accessibilityservice.AccessibilityService
 import android.content.Intent
+import android.graphics.Rect
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
-import com.suncli.groksocial.ai.LocalAiEngine
 import com.suncli.groksocial.ai.DeepSeekClient
+import com.suncli.groksocial.ai.LocalAiEngine
 import com.suncli.groksocial.ai.RelationshipProfile
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -18,33 +19,91 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-/** Reads only content exposed by Android Accessibility APIs. */
+/**
+ * Reads text exposed by the active app's Accessibility tree.
+ * Accessibility capture is independent from the optional MediaProjection OCR switch.
+ */
 class ScreenReaderService : AccessibilityService() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val mainHandler = Handler(Looper.getMainLooper())
     private var analysisJob: Job? = null
-    private var lastSnapshot: String = ""
-    private var lastSourcePackage: String = ""
-    private var lastDraft: String = ""
-    private var idleGeneration = 0
-    private val idleCheck = Runnable {
-        val prefs = getSharedPreferences("local_screen_context", MODE_PRIVATE)
-        if (!prefs.getBoolean("manual_screen_recognition", false)) return@Runnable
-        val root = rootInActiveWindow
-        val state = inspectUi(root)
-        prefs.edit().putBoolean("input_focused", state.inputFocused).apply()
-        if (state.inputText.isBlank() && lastSnapshot.isNotBlank()) {
-            val openers = buildIdleOpeners(lastSnapshot)
-            prefs.edit().putString("idle_openers", openers)
-                .putLong("idle_openers_at", System.currentTimeMillis()).apply()
+    private var idleJob: Job? = null
+    private var lastSnapshot = ""
+    private var lastSourcePackage = ""
+    private var lastDraft = ""
+    private var lastFocusState = false
+    private var lastIncomingMessage = ""
+    private var destroyed = false
+
+    private data class ChatLine(
+        val text: String,
+        val left: Int,
+        val top: Int,
+        val right: Int,
+        val bottom: Int
+    )
+
+    private data class UiState(
+        val inputFocused: Boolean = false,
+        val inputText: String = "",
+        val imageDescriptions: List<String> = emptyList()
+    )
+
+    private val pollWindow = object : Runnable {
+        override fun run() {
+            if (destroyed) return
+            captureActiveWindow()
+            mainHandler.postDelayed(this, 2_000L)
+        }
+    }
+
+    private val idleCheck = object : Runnable {
+        override fun run() {
+            if (destroyed) return
+            val prefs = getSharedPreferences("local_screen_context", MODE_PRIVATE)
+            val incoming = prefs.getString("last_incoming_message", "").orEmpty()
+            val incomingAt = prefs.getLong("last_incoming_at", 0L)
+            if (incoming.isBlank() || incomingAt == 0L) return
+            val elapsed = System.currentTimeMillis() - incomingAt
+            if (elapsed < 10_000L) {
+                mainHandler.postDelayed(this, 10_000L - elapsed)
+                return
+            }
+            val state = inspectUi(rootInActiveWindow)
+            if (state.inputText.isNotBlank()) return
+            val alreadyShown = prefs.getString("idle_shown_for", "").orEmpty()
+            if (alreadyShown == incoming) return
+            val contextText = prefs.getString("latest_text", "").orEmpty()
+            if (contextText.isBlank()) return
+            prefs.edit().putString("idle_shown_for", incoming)
+                .putString("suggestion_mode", "idle")
+                .putString("idle_openers", "正在结合刚才的聊天内容生成自然的延续话题…").apply()
+            sendBroadcast(Intent(ACTION_ANALYSIS_UPDATED).setPackage(packageName))
+            idleJob?.cancel()
+            idleJob = serviceScope.launch {
+                val result = runCatching {
+                    DeepSeekClient.analyze(this@ScreenReaderService, contextText.takeLast(9000), "idle")
+                }.getOrElse {
+                    LocalAiEngine.suggestIdle(this@ScreenReaderService, contextText)
+                }
+                val safeResult = if (result.startsWith("DeepSeek 请求失败")) {
+                    LocalAiEngine.suggestIdle(this@ScreenReaderService, contextText)
+                } else result
+                prefs.edit().putString("idle_openers", safeResult)
+                    .putLong("idle_openers_at", System.currentTimeMillis()).apply()
+                sendBroadcast(Intent(ACTION_ANALYSIS_UPDATED).setPackage(packageName))
+            }
         }
     }
 
     override fun onServiceConnected() {
         super.onServiceConnected()
         activeInstance = this
+        destroyed = false
         getSharedPreferences("local_screen_context", MODE_PRIVATE).edit()
-            .putString("capture_state", "无障碍服务已连接，等待可访问文字").apply()
+            .putString("capture_state", "无障碍实时读取已连接；每2秒检查当前聊天窗口").apply()
+        mainHandler.removeCallbacks(pollWindow)
+        mainHandler.post(pollWindow)
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -54,20 +113,40 @@ class ScreenReaderService : AccessibilityService() {
             sourcePackage.contains("inputmethod", true) ||
             sourcePackage.contains("keyboard", true) ||
             sourcePackage == "com.android.systemui") return
+        captureActiveWindow(sourcePackage)
+    }
 
+    /** Polling is intentional: some chat apps update their tree without a useful event. */
+    private fun captureActiveWindow(eventPackage: String = "") {
         val prefs = getSharedPreferences("local_screen_context", MODE_PRIVATE)
-        if (!prefs.getBoolean("manual_screen_recognition", false)) {
-            prefs.edit().putString("capture_state", "屏幕识别已关闭；悬浮助手仍在运行").apply()
+        val root = rootInActiveWindow
+        if (root == null) {
+            prefs.edit().putString("capture_state", "无障碍服务已连接，当前窗口暂未开放可读取内容").apply()
             return
         }
+        val sourcePackage = root.packageName?.toString().orEmpty().ifBlank { eventPackage }
+        if (sourcePackage.isBlank() || sourcePackage == packageName ||
+            sourcePackage.contains("inputmethod", true) ||
+            sourcePackage.contains("keyboard", true) ||
+            sourcePackage == "com.android.systemui") return
+
         if (sourcePackage != lastSourcePackage) {
             lastSourcePackage = sourcePackage
             lastSnapshot = ""
             lastDraft = ""
-            prefs.edit().putString("idle_openers", "").putString("image_openers", "")
-                .putString("latest_text", "").apply()
+            lastFocusState = false
+            lastIncomingMessage = ""
+            prefs.edit()
+                .putString("latest_text", "")
+                .putString("latest_analysis", "")
+                .putString("idle_openers", "")
+                .putString("image_openers", "")
+                .putString("contact_display_name", "")
+                .putString("source_package", sourcePackage)
+                .putString("suggestion_mode", "reply")
+                .putString("capture_state", "已切换聊天应用，正在读取当前窗口").apply()
         }
-        val root = rootInActiveWindow
+
         val uiState = inspectUi(root)
         prefs.edit().putBoolean("input_focused", uiState.inputFocused).apply()
         if (uiState.inputText != lastDraft) {
@@ -78,109 +157,149 @@ class ScreenReaderService : AccessibilityService() {
             }
         }
 
-        val collected = mutableListOf<String>()
-        runCatching { collectText(event.source, collected, 0) }
-        runCatching { collectText(root, collected, 0) }
-        val safeLines = collected.map { it.trim() }
-            .filter { it.length in 2..500 && !looksSensitive(it) }
-            .distinct().take(100)
-        val snapshot = safeLines.joinToString("\n")
-        updateImageOpeners(snapshot.ifBlank { lastSnapshot }, uiState.imageDescriptions, prefs)
-        val screenChanged = snapshot.isNotBlank() && snapshot != lastSnapshot
-        if (screenChanged) {
-            lastSnapshot = snapshot
-            prefs.edit().putString("latest_text", snapshot)
-                .putString("source_package", sourcePackage)
-                .putString("capture_state", "已读取到屏幕文字")
-                .putLong("captured_at", System.currentTimeMillis()).apply()
-            sendBroadcast(Intent(ACTION_SCREEN_TEXT_UPDATED).setPackage(packageName))
-            scheduleIdleCheck()
-            scheduleAnalysis(snapshot, prefs)
-        } else if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
-            scheduleIdleCheck()
-        } else if (snapshot.isBlank()) {
-            prefs.edit().putString("capture_state", "无障碍服务运行中，但当前页面没有开放可读取文字").apply()
+        val (chatLines, contactName) = collectChatLines(root)
+        if (contactName.isNotBlank()) {
+            prefs.edit().putString("contact_display_name", contactName).apply()
         }
+        val transcript = chatLines.joinToString("\n") { line ->
+            val center = (line.left + line.right) / 2
+            val side = when {
+                center < resources.displayMetrics.widthPixels * 0.46f -> "对方"
+                center > resources.displayMetrics.widthPixels * 0.54f -> "我"
+                else -> "消息方向不明"
+            }
+            "$side：${line.text}"
+        }
+        updateImageOpeners(transcript, uiState.imageDescriptions, prefs)
+
+        val snapshot = transcript.takeLast(9000)
+        val changed = snapshot.isNotBlank() && snapshot != lastSnapshot
+        if (changed) {
+            lastSnapshot = snapshot
+            prefs.edit()
+                .putString("latest_text", snapshot)
+                .putString("source_package", sourcePackage)
+                .putString("capture_state", "已读取聊天文字 · 每2秒刷新")
+                .putLong("captured_at", System.currentTimeMillis())
+                .putString("suggestion_mode", "reply")
+                .putString("idle_openers", "").apply()
+            sendBroadcast(Intent(ACTION_SCREEN_TEXT_UPDATED).setPackage(packageName))
+            scheduleAnalysis(snapshot, prefs)
+
+            val latestIncoming = chatLines.lastOrNull { line ->
+                (line.left + line.right) / 2 < resources.displayMetrics.widthPixels * 0.46f
+            }?.text.orEmpty()
+            if (latestIncoming.isNotBlank() && latestIncoming != lastIncomingMessage) {
+                lastIncomingMessage = latestIncoming
+                prefs.edit().putString("last_incoming_message", latestIncoming)
+                    .putLong("last_incoming_at", System.currentTimeMillis())
+                    .putString("idle_shown_for", "").apply()
+                mainHandler.removeCallbacks(idleCheck)
+                mainHandler.postDelayed(idleCheck, 10_000L)
+            }
+        } else if (uiState.inputFocused && !lastFocusState && snapshot.isNotBlank()) {
+            // Opening the compose box/keyboard must refresh advice even if messages did not change.
+            prefs.edit().putString("suggestion_mode", "reply")
+                .putString("idle_openers", "").apply()
+            scheduleAnalysis(snapshot, prefs, force = true)
+        } else if (snapshot.isBlank()) {
+            prefs.edit().putString("capture_state",
+                "无障碍服务运行中，但此页面未向系统开放可读取聊天文字；可尝试开启截图识别").apply()
+        }
+        lastFocusState = uiState.inputFocused
     }
 
-    private fun scheduleAnalysis(snapshot: String, prefs: android.content.SharedPreferences) {
+    private fun scheduleAnalysis(
+        snapshot: String,
+        prefs: android.content.SharedPreferences,
+        force: Boolean = false
+    ) {
+        if (snapshot.isBlank()) return
         analysisJob?.cancel()
         analysisJob = serviceScope.launch {
-            delay(650)
-            prefs.edit().putString("latest_analysis", "检测到聊天内容，正在分析…").apply()
+            delay(450L)
+            prefs.edit().putString("latest_analysis", "正在分析对方最新消息并整理回复…")
+                .putString("suggestion_mode", "reply").apply()
             sendBroadcast(Intent(ACTION_ANALYSIS_UPDATED).setPackage(packageName))
             RelationshipProfile.recordInteractionEvidence(this@ScreenReaderService, snapshot)
             val combinedContext = listOf(
+                "[当前聊天窗口文字，按左右位置标注说话人]",
                 snapshot,
-                prefs.getString("latest_ocr_text", "").orEmpty(),
-                prefs.getString("latest_audio_text", "").orEmpty()
+                "[补充OCR文字]",
+                prefs.getString("latest_ocr_text", "").orEmpty()
             ).filter { it.isNotBlank() }.joinToString("\n")
-            runCatching { DeepSeekClient.analyze(this@ScreenReaderService, combinedContext.takeLast(6000)) }
-                .onSuccess { result ->
-                    prefs.edit().putString("latest_analysis", result)
-                        .putLong("analysis_at", System.currentTimeMillis()).apply()
-                    sendBroadcast(Intent(ACTION_ANALYSIS_UPDATED).setPackage(packageName))
+            val result = runCatching {
+                DeepSeekClient.analyze(this@ScreenReaderService, combinedContext.takeLast(9000), "reply")
+            }.getOrElse { error ->
+                runCatching { LocalAiEngine.analyze(this@ScreenReaderService, combinedContext) }
+                    .getOrElse { "当前聊天分析失败：${error.message ?: "请检查识别权限和网络"}" }
+            }
+            prefs.edit().putString("latest_analysis", result)
+                .putString("suggestion_mode", "reply")
+                .putLong("analysis_at", System.currentTimeMillis()).apply()
+            sendBroadcast(Intent(ACTION_ANALYSIS_UPDATED).setPackage(packageName))
+        }
+    }
+
+    private fun collectChatLines(root: AccessibilityNodeInfo): Pair<List<ChatLine>, String> {
+        val found = mutableListOf<ChatLine>()
+        val headerCandidates = mutableListOf<ChatLine>()
+        val width = resources.displayMetrics.widthPixels
+        val height = resources.displayMetrics.heightPixels
+
+        fun visit(node: AccessibilityNodeInfo?, depth: Int) {
+            if (node == null || depth > 22 || found.size >= 180) return
+            val editable = node.isPassword || node.isEditable ||
+                node.className?.toString()?.contains("EditText", true) == true
+            if (!editable) {
+                val raw = node.text?.toString()?.trim().orEmpty()
+                val desc = node.contentDescription?.toString()?.trim().orEmpty()
+                val value = when {
+                    raw.length in 2..500 -> raw
+                    raw.isBlank() && desc.length in 2..120 -> desc
+                    else -> ""
                 }
-                .onFailure { error ->
-                    runCatching { LocalAiEngine.analyze(this@ScreenReaderService, combinedContext) }
-                        .onSuccess { fallback ->
-                            prefs.edit().putString("latest_analysis", fallback + "\n（云端调用失败：${error.message ?: "网络或配置问题"}）").apply()
+                if (value.isNotBlank() && !looksSensitive(value) && !isUiChrome(value)) {
+                    val bounds = Rect()
+                    runCatching { node.getBoundsInScreen(bounds) }
+                    if (bounds.width() > 0 && bounds.height() > 0) {
+                        val line = ChatLine(value, bounds.left, bounds.top, bounds.right, bounds.bottom)
+                        if (bounds.top < height * 0.17f && bounds.width() < width * 0.85f &&
+                            value.length in 2..32 && !value.contains("\n")) {
+                            headerCandidates.add(line)
                         }
+                        if (bounds.top >= height * 0.12f && bounds.bottom <= height * 0.92f &&
+                            bounds.width() < width * 0.92f) {
+                            found.add(line)
+                        }
+                    }
                 }
+            }
+            for (index in 0 until node.childCount) visit(node.getChild(index), depth + 1)
         }
+        visit(root, 0)
+
+        val unique = found
+            .distinctBy { "${it.text.lowercase()}@${it.left / 24}:${it.top / 18}" }
+            .sortedWith(compareBy<ChatLine> { it.top }.thenBy { it.left })
+            .takeLast(60)
+        val contact = headerCandidates
+            .filter { it.text.length in 2..24 }
+            .sortedWith(compareBy<ChatLine> { it.top }.thenBy { kotlin.math.abs((it.left + it.right) / 2 - width / 2) })
+            .firstOrNull()?.text.orEmpty()
+        return unique to contact
     }
 
-    private fun scheduleIdleCheck() {
-        idleGeneration++
-        mainHandler.removeCallbacks(idleCheck)
-        getSharedPreferences("local_screen_context", MODE_PRIVATE).edit()
-            .putString("idle_openers", "").apply()
-        mainHandler.postDelayed(idleCheck, 10_000L)
+    private fun isUiChrome(value: String): Boolean {
+        val v = value.trim()
+        val exact = setOf(
+            "发送", "语音", "按住说话", "更多", "表情", "图片", "相册", "拍摄",
+            "返回", "搜索", "设置", "聊天信息", "消息", "通讯录", "发现", "我",
+            "正在输入", "输入消息", "输入内容", "按住 说话", "取消", "完成"
+        )
+        return v in exact || v.startsWith("输入") || v.startsWith("搜索") ||
+            v.matches(Regex("^\\d{1,2}:\\d{2}$"))
     }
-
-    private fun buildIdleOpeners(context: String): String {
-        val lower = context.lowercase()
-        val starters = when {
-            listOf("朋友圈", "动态", "个人主页", "个人资料", "签名").any { it in context } ->
-                listOf("刚刚看到你的个人主页/动态，有个细节让我挺好奇的，方便聊聊吗？",
-                    "你主页里有些内容挺有意思的，最近有什么值得分享的新鲜事吗？",
-                    "看到你的动态，感觉你平时挺有生活情趣的。最近在忙什么？")
-            listOf("照片", "图片", "相册", "imageview", "photo").any { it in lower } ->
-                listOf("刚看到你分享的照片，感觉挺有故事的，这是在哪里拍的？",
-                    "这张照片挺有感觉的，是最近拍的吗？",
-                    "照片里的这个地方看起来不错，你会推荐去逛逛吗？")
-            else -> listOf("嗨，刚好想到你，今天过得怎么样？",
-                "想跟你打个招呼，最近有没有什么开心的事？",
-                "刚看到我们聊天窗口还开着，来问候一下：最近忙什么呢？")
-        }
-        return starters.joinToString("\n") { "• $it" }
-    }
-
-    private fun updateImageOpeners(snapshot: String, descriptions: List<String>, prefs: android.content.SharedPreferences) {
-        val context = (snapshot + "\n" + descriptions.joinToString("\n")).takeLast(3000)
-        val lower = context.lowercase()
-        val imageContext = descriptions.isNotEmpty() ||
-            listOf("朋友圈", "照片", "图片", "相册", "个人主页", "个人资料", "封面", "photo", "image").any { it in lower }
-        if (!imageContext) { prefs.edit().putString("image_openers", "").apply(); return }
-        val topic = when {
-            listOf("旅行", "旅游", "海边", "山", "风景", "旅行").any { it in context } ->
-                listOf("照片里的风景很不错，这是哪里？", "你更喜欢这种自然风景，还是城市旅行？")
-            listOf("咖啡", "美食", "餐厅", "蛋糕", "火锅", "吃").any { it in context } ->
-                listOf("看到这张美食照片，我先好奇店名了，值得推荐吗？", "你平时也喜欢探索好吃的店吗？")
-            listOf("宠物", "猫", "狗", "小狗", "小猫").any { it in context } ->
-                listOf("照片里的小家伙好可爱，它叫什么名字？", "它平时也这么活泼吗？")
-            else -> listOf("刚看到你分享的内容，最吸引我的是这个细节，能讲讲背后的故事吗？",
-                "这张照片挺有感觉的，是最近拍的吗？")
-        }
-        prefs.edit().putString("image_openers", topic.joinToString("\n") { "• $it" })
-            .putLong("image_openers_at", System.currentTimeMillis()).apply()
-    }
-
-    private data class UiState(
-        val inputFocused: Boolean = false,
-        val inputText: String = "",
-        val imageDescriptions: List<String> = emptyList()
-    )
 
     private fun inspectUi(root: AccessibilityNodeInfo?): UiState {
         if (root == null) return UiState()
@@ -188,7 +307,7 @@ class ScreenReaderService : AccessibilityService() {
         var draft = ""
         val descriptions = mutableListOf<String>()
         fun visit(node: AccessibilityNodeInfo?, depth: Int) {
-            if (node == null || depth > 18 || descriptions.size > 40) return
+            if (node == null || depth > 20 || descriptions.size > 40) return
             val editable = node.isEditable || node.className?.toString()?.contains("EditText", true) == true
             if (editable) {
                 if (node.isFocused || node.isAccessibilityFocused) focused = true
@@ -206,15 +325,26 @@ class ScreenReaderService : AccessibilityService() {
         return UiState(focused, draft, descriptions.distinct())
     }
 
-    private fun collectText(node: AccessibilityNodeInfo?, output: MutableList<String>, depth: Int) {
-        if (node == null || depth > 16 || output.size >= 140) return
-        val isInput = node.isPassword || node.isEditable ||
-            node.className?.toString()?.contains("EditText", ignoreCase = true) == true
-        if (!isInput) {
-            node.text?.toString()?.takeIf { it.isNotBlank() }?.let(output::add)
-            node.contentDescription?.toString()?.takeIf { it.isNotBlank() }?.let(output::add)
+    private fun updateImageOpeners(snapshot: String, descriptions: List<String>, prefs: android.content.SharedPreferences) {
+        val context = (snapshot + "\n" + descriptions.joinToString("\n")).takeLast(3000)
+        val lower = context.lowercase()
+        val imageContext = descriptions.isNotEmpty() ||
+            listOf("朋友圈", "照片", "图片", "相册", "个人主页", "个人资料", "封面", "photo", "image").any { it in lower }
+        if (!imageContext) {
+            prefs.edit().putString("image_openers", "").apply()
+            return
         }
-        for (index in 0 until node.childCount) collectText(node.getChild(index), output, depth + 1)
+        val topic = when {
+            listOf("旅行", "旅游", "海边", "风景").any { it in context } ->
+                listOf("照片里的风景很不错，这是哪里？", "你更喜欢自然风景，还是城市旅行？")
+            listOf("咖啡", "美食", "餐厅", "蛋糕", "火锅").any { it in context } ->
+                listOf("看到这张美食照片，我先好奇店名了，值得推荐吗？", "你平时也喜欢探索好吃的店吗？")
+            listOf("宠物", "猫", "狗", "小狗", "小猫").any { it in context } ->
+                listOf("照片里的小家伙好可爱，它叫什么名字？", "它平时也这么活泼吗？")
+            else -> listOf("刚看到你分享的内容，最吸引我的是这个细节，能讲讲背后的故事吗？")
+        }
+        prefs.edit().putString("image_openers", topic.joinToString("\n") { "• $it" })
+            .putLong("image_openers_at", System.currentTimeMillis()).apply()
     }
 
     private fun looksSensitive(value: String): Boolean {
@@ -233,10 +363,12 @@ class ScreenReaderService : AccessibilityService() {
             for (i in 0 until node.childCount) find(node.getChild(i), depth + 1)
         }
         find(root, 0)
-        val target = nodes.firstOrNull { it.isFocused } ?: nodes.firstOrNull { it.isAccessibilityFocused } ?: nodes.lastOrNull()
-            ?: return false
+        val target = nodes.firstOrNull { it.isFocused } ?: nodes.firstOrNull { it.isAccessibilityFocused }
+            ?: nodes.lastOrNull() ?: return false
         return runCatching {
-            val args = Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text) }
+            val args = Bundle().apply {
+                putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
+            }
             target.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
             target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
         }.getOrDefault(false)
@@ -248,9 +380,12 @@ class ScreenReaderService : AccessibilityService() {
     }
 
     override fun onDestroy() {
+        destroyed = true
+        mainHandler.removeCallbacks(pollWindow)
         mainHandler.removeCallbacks(idleCheck)
         if (activeInstance === this) activeInstance = null
         analysisJob?.cancel()
+        idleJob?.cancel()
         serviceScope.cancel()
         super.onDestroy()
     }
@@ -260,8 +395,7 @@ class ScreenReaderService : AccessibilityService() {
         const val ACTION_ANALYSIS_UPDATED = "com.suncli.groksocial.ANALYSIS_UPDATED"
         @Volatile private var activeInstance: ScreenReaderService? = null
 
-        fun fillFocusedInput(context: android.content.Context, text: String): Boolean {
-            return activeInstance?.let { runCatching { it.fillInput(text) }.getOrDefault(false) } ?: false
-        }
+        fun fillFocusedInput(context: android.content.Context, text: String): Boolean =
+            activeInstance?.let { runCatching { it.fillInput(text) }.getOrDefault(false) } ?: false
     }
 }
