@@ -7,6 +7,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityWindowInfo
 import android.view.accessibility.AccessibilityNodeInfo
 import com.suncli.groksocial.ai.DeepSeekClient
 import com.suncli.groksocial.ai.LocalAiEngine
@@ -32,6 +33,7 @@ class ScreenReaderService : AccessibilityService() {
     private var lastSourcePackage = ""
     private var lastDraft = ""
     private var lastFocusState = false
+    private var lastComposeActive = false
     private var lastIncomingMessage = ""
     private var analysisGeneration = 0
     private var idleGeneration = 0
@@ -49,6 +51,7 @@ class ScreenReaderService : AccessibilityService() {
     private data class UiState(
         val inputFocused: Boolean = false,
         val inputText: String = "",
+        val keyboardVisible: Boolean = false,
         val imageDescriptions: List<String> = emptyList()
     )
 
@@ -73,7 +76,7 @@ class ScreenReaderService : AccessibilityService() {
                 return
             }
             val state = inspectUi(rootInActiveWindow)
-            if (state.inputText.isNotBlank()) return
+            if (!state.inputFocused || !state.keyboardVisible) return
             val alreadyShown = prefs.getString("idle_shown_for", "").orEmpty()
             if (alreadyShown == incoming) return
             val contextText = prefs.getString("latest_text", "").orEmpty()
@@ -85,14 +88,7 @@ class ScreenReaderService : AccessibilityService() {
             val generation = ++idleGeneration
             idleJob?.cancel()
             idleJob = serviceScope.launch {
-                val result = runCatching {
-                    DeepSeekClient.analyze(this@ScreenReaderService, contextText.takeLast(9000), "idle")
-                }.getOrElse {
-                    LocalAiEngine.suggestIdle(this@ScreenReaderService, contextText)
-                }
-                val safeResult = if (result.startsWith("DeepSeek 请求失败")) {
-                    LocalAiEngine.suggestIdle(this@ScreenReaderService, contextText)
-                } else result
+                val safeResult = LocalAiEngine.suggestIdle(this@ScreenReaderService, contextText)
                 if (generation != idleGeneration) return@launch
                 prefs.edit().putString("idle_openers", safeResult)
                     .putLong("idle_openers_at", System.currentTimeMillis()).apply()
@@ -161,7 +157,17 @@ class ScreenReaderService : AccessibilityService() {
         }
 
         val uiState = inspectUi(root)
-        prefs.edit().putBoolean("input_focused", uiState.inputFocused).apply()
+        val composeActive = uiState.inputFocused && uiState.keyboardVisible
+        prefs.edit().putBoolean("input_focused", uiState.inputFocused)
+            .putBoolean("keyboard_visible", uiState.keyboardVisible)
+            .putBoolean("compose_active", composeActive).apply()
+        if (!composeActive && lastComposeActive) {
+            analysisGeneration++; analysisJob?.cancel(); idleGeneration++; idleJob?.cancel()
+            mainHandler.removeCallbacks(idleCheck)
+            prefs.edit().putString("latest_analysis", "").putString("idle_openers", "")
+                .putString("capture_state", "聊天输入框/键盘未打开：云端分析暂停").apply()
+            sendBroadcast(Intent(ACTION_ANALYSIS_UPDATED).setPackage(packageName))
+        }
         if (uiState.inputText != lastDraft) {
             lastDraft = uiState.inputText
             if (lastDraft.isNotBlank()) {
@@ -195,7 +201,12 @@ class ScreenReaderService : AccessibilityService() {
                 .putString("suggestion_mode", "reply")
                 .putString("idle_openers", "").apply()
             sendBroadcast(Intent(ACTION_SCREEN_TEXT_UPDATED).setPackage(packageName))
-            scheduleAnalysis(snapshot, prefs)
+            if (composeActive) scheduleAnalysis(snapshot, prefs) else {
+                analysisGeneration++; analysisJob?.cancel()
+                prefs.edit().putString("latest_analysis", "")
+                    .putString("capture_state", "本地读取已更新；输入框和键盘未同时打开，不调用 DeepSeek").apply()
+                sendBroadcast(Intent(ACTION_ANALYSIS_UPDATED).setPackage(packageName))
+            }
 
             val latestIncoming = chatLines.lastOrNull {
                 it.attribution.sender == MessageAttribution.Sender.OTHER &&
@@ -211,7 +222,7 @@ class ScreenReaderService : AccessibilityService() {
                 mainHandler.removeCallbacks(idleCheck)
                 mainHandler.postDelayed(idleCheck, 10_000L)
             }
-        } else if (uiState.inputFocused && !lastFocusState && snapshot.isNotBlank()) {
+        } else if (composeActive && !lastComposeActive && snapshot.isNotBlank()) {
             // Opening the compose box/keyboard must refresh advice even if messages did not change.
             prefs.edit().putString("suggestion_mode", "reply")
                 .putString("idle_openers", "").apply()
@@ -221,13 +232,14 @@ class ScreenReaderService : AccessibilityService() {
                 "无障碍服务运行中，但此页面未向系统开放可读取聊天文字；可尝试开启截图识别").apply()
         }
         lastFocusState = uiState.inputFocused
+        lastComposeActive = composeActive
     }
 
     private fun scheduleAnalysis(
         snapshot: String,
         prefs: android.content.SharedPreferences
     ) {
-        if (snapshot.isBlank()) return
+        if (snapshot.isBlank() || !getSharedPreferences("local_screen_context", MODE_PRIVATE).getBoolean("compose_active", false)) return
         val generation = ++analysisGeneration
         analysisJob?.cancel()
         prefs.edit().putString("latest_analysis", "")
@@ -238,6 +250,7 @@ class ScreenReaderService : AccessibilityService() {
                 .putString("suggestion_mode", "reply").apply()
             sendBroadcast(Intent(ACTION_ANALYSIS_UPDATED).setPackage(packageName))
             RelationshipProfile.recordInteractionEvidence(this@ScreenReaderService, snapshot)
+            if (!prefs.getBoolean("compose_active", false)) return@launch
             val combinedContext = listOf(
                 "[当前聊天窗口文字，按左右位置标注说话人]",
                 snapshot,
@@ -333,6 +346,7 @@ class ScreenReaderService : AccessibilityService() {
 
     private fun inspectUi(root: AccessibilityNodeInfo?): UiState {
         if (root == null) return UiState()
+        val keyboardVisible = runCatching { windows.any { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD } }.getOrDefault(false)
         var focused = false
         var draft = ""
         val descriptions = mutableListOf<String>()
@@ -352,7 +366,7 @@ class ScreenReaderService : AccessibilityService() {
             for (i in 0 until node.childCount) visit(node.getChild(i), depth + 1)
         }
         visit(root, 0)
-        return UiState(focused, draft, descriptions.distinct())
+        return UiState(focused, draft, keyboardVisible, descriptions.distinct())
     }
 
     private fun updateImageOpeners(snapshot: String, descriptions: List<String>, prefs: android.content.SharedPreferences) {
