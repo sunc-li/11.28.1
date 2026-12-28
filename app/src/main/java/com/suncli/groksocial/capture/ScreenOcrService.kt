@@ -77,7 +77,7 @@ class ScreenOcrService : Service() {
         imageReader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2)
         imageReader!!.setOnImageAvailableListener({ reader ->
             val image = reader.acquireLatestImage() ?: return@setOnImageAvailableListener
-            if (System.currentTimeMillis() - lastOcrAt < 1800L || !processing.compareAndSet(false, true)) { image.close(); return@setOnImageAvailableListener }
+            if (System.currentTimeMillis() - lastOcrAt < 900L || !processing.compareAndSet(false, true)) { image.close(); return@setOnImageAvailableListener }
             lastOcrAt = System.currentTimeMillis()
             try {
                 val plane = image.planes[0]
@@ -155,6 +155,7 @@ class ScreenOcrService : Service() {
         worker?.quitSafely()
         runCatching { recognizer.close() }
         getSharedPreferences("local_screen_context", MODE_PRIVATE).edit()
+            .putBoolean("manual_screen_recognition", false)
             .putString("ocr_state", "屏幕 OCR 已停止").apply()
         stopForeground(STOP_FOREGROUND_REMOVE)
         super.onDestroy()
