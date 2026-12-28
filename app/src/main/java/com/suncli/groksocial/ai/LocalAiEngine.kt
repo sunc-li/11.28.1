@@ -65,6 +65,15 @@ object LocalAiEngine {
             else -> "哈哈，那你接着说，我听着呢。"
         }
 
+        val relationship = RelationshipProfile.load(context)
+        val relationshipStageHint = when {
+            boundary || tense -> "先稳住边界与舒适感，暂停关系推进，不要连续追问。"
+            relationship.warmthScore < 25 -> "处于初步了解阶段：从对方明确表达的兴趣切入，轻量交流，不急于表白或索取承诺。"
+            relationship.warmthScore < 50 -> "已有一定互动基础：围绕共同话题延展，观察对方是否也主动提问和发起交流。"
+            relationship.warmthScore < 75 -> "可尝试小幅增加个人分享或提出低压力的共同活动邀请，给对方容易拒绝的空间。"
+            else -> "互动亲近度主观评估较高：可提出具体但轻松的下一步邀约，仍需确认对方意愿。"
+        }
+
         return buildString {
             appendLine("【军师分析 · 本机规则版】")
             appendLine("可观察到的信号：")
@@ -77,6 +86,13 @@ object LocalAiEngine {
             appendLine("自然：$natural")
             appendLine("温和：$warm")
             appendLine("轻松：$light")
+            appendLine()
+            appendLine("【人设与关系推进】")
+            appendLine("当前人设：${relationship.personaName}；风格：${relationship.personaStyle}")
+            appendLine("联系人：${relationship.contactName.ifBlank { "未命名联系人" }}；阶段：${relationship.relationStage}")
+            appendLine("亲近度参考：${relationship.warmthScore}/100（你手动设定的主观参考，不是对方好感概率）")
+            appendLine("建议：$relationshipStageHint")
+            if (relationship.contactNotes.isNotBlank()) appendLine("联系人资料备注：${relationship.contactNotes.take(220)}")
             appendLine()
             appendLine("【判断边界】")
             appendLine("以上只根据当前可读取文字作启发式提示，不代表对方真实心理；请结合完整上下文自行判断。")
