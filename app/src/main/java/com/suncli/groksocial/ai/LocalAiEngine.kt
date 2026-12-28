@@ -114,5 +114,30 @@ object LocalAiEngine {
     }
 
 
+    fun suggestIdle(context: Context, chatContext: String): String {
+        val lines = chatContext.lines().map { it.trim() }.filter { it.isNotBlank() }
+        val latestOther = lines.lastOrNull { it.startsWith("对方：") || it.startsWith("对方:") }
+            ?.substringAfter("：")?.ifBlank { null }
+            ?: lines.lastOrNull { it.startsWith("对方:") }?.substringAfter(":")?.trim()
+        if (latestOther.isNullOrBlank()) {
+            return "分析：当前没有可靠识别到对方最近发言，先不要凭空编造话题。\n" +
+                "自然：刚才聊到这里，我突然想到还有个小问题想问你，你最近有什么新鲜事吗？\n" +
+                "轻松：我刚想到一个问题，不过不急，你有空再告诉我也行。\n" +
+                "关心：你先忙自己的，等你方便了我们再接着聊。"
+        }
+        val topic = latestOther.replace(Regex("\\s+"), " ").take(28).trimEnd('，', '。', '？', '?')
+        val boundary = listOf("别联系", "不想聊", "不要", "不舒服", "拒绝", "停止").any { it in latestOther }
+        if (boundary) {
+            return "分析：对方最近表达了边界或不适，不建议在沉默后主动追发。\n" +
+                "自然：我尊重你的想法，先不打扰你了。\n" +
+                "轻松：好，那我先给你一点空间。\n" +
+                "关心：你不用急着回复，照顾好自己。"
+        }
+        return "分析：对方最近提到“$topic”，可以沿着这个具体内容自然延续，不必重新破冰。\n" +
+            "自然：刚才你提到“$topic”，我还挺想听听后面呢，你后来怎么样了？\n" +
+            "轻松：我突然又想到刚才那个“$topic”，感觉还有后续故事，哈哈。\n" +
+            "关心：刚才你说的“$topic”，后来还顺利吗？"
+    }
+
     fun close() = Unit
 }
