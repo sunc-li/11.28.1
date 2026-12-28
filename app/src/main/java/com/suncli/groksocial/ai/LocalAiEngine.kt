@@ -75,7 +75,7 @@ object LocalAiEngine {
                 check(partial.length() > 300L * 1024L * 1024L) {
                     "模型文件不完整，请检查网络后重试"
                 }
-                check(partial.renameTo(target)) { "无法保存本地模型文件" }
+                target.delete()\n                check(partial.renameTo(target)) { "无法保存本地模型文件" }
                 context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
                     .edit().putLong("downloaded", target.length()).putBoolean("ready", true).apply()
                 onProgress(target.length(), target.length())
