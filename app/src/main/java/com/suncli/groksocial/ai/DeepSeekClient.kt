@@ -12,19 +12,33 @@ import kotlinx.coroutines.withContext
 object DeepSeekClient {
     suspend fun analyze(context: Context, text: String, mode: String = "reply"): String = withContext(Dispatchers.IO) {
         val prefs = context.getSharedPreferences("local_screen_context", Context.MODE_PRIVATE)
-        if (!prefs.getBoolean("deepseek_enabled", false)) {
+        // Hard safety gate: browsing, screen polling and idle timers must never spend API tokens.
+        if (!prefs.getBoolean("compose_active", false) || mode == "idle") {
             return@withContext if (mode == "idle") LocalAiEngine.suggestIdle(context, text)
             else LocalAiEngine.analyze(context, text)
+        }
+        if (!prefs.getBoolean("deepseek_enabled", false)) {
+            return@withContext LocalAiEngine.analyze(context, text)
         }
         val key = DeepSeekSettings.read(context)
             ?: return@withContext "云端分析已开启，但没有可用的 API Key；请先在设置中保存密钥。"
         val now = System.currentTimeMillis()
-        val lastRequest = prefs.getLong("deepseek_last_request_at", 0L)
-        if (now - lastRequest < 2000L) {
-            return@withContext if (mode == "idle") LocalAiEngine.suggestIdle(context, text)
-            else LocalAiEngine.analyze(context, text)
+        val promptFingerprint = (mode + "|" + text.takeLast(9000)).hashCode().toString()
+        val previousFingerprint = prefs.getString("deepseek_last_prompt_fingerprint", "").orEmpty()
+        if (promptFingerprint == previousFingerprint) {
+            return@withContext prefs.getString("latest_analysis", "").orEmpty()
+                .ifBlank { LocalAiEngine.analyze(context, text) }
         }
-        prefs.edit().putLong("deepseek_last_request_at", now).apply()
+        val lastRequest = prefs.getLong("deepseek_last_request_at", 0L)
+        if (now - lastRequest < 8_000L) {
+            return@withContext prefs.getString("latest_analysis", "").orEmpty()
+                .ifBlank { LocalAiEngine.analyze(context, text) }
+        }
+        if (!prefs.getBoolean("compose_active", false)) {
+            return@withContext LocalAiEngine.analyze(context, text)
+        }
+        prefs.edit().putLong("deepseek_last_request_at", now)
+            .putString("deepseek_last_prompt_fingerprint", promptFingerprint).apply()
 
         val systemPrompt = if (mode == "idle") {
             """
