@@ -1,5 +1,5 @@
 <resources>
     <string name="app_name">Grok Social AI 助手</string>
-    <string name="accessibility_service_label">Grok Social 屏幕文字辅助</string>
-    <string name="accessibility_service_description">仅在用户主动开启后读取当前界面可访问的非敏感文字，用于本机社交辅助分析。不会自动上传。</string>
+    <string name="accessibility_service_label">Grok Social 聊天文字读取</string>
+    <string name="accessibility_service_description">仅在用户主动开启本应用无障碍服务后，读取当前应用向 Android 开放的可访问文字，用于实时聊天辅助分析。截图 OCR 需另行授权；DeepSeek 云端分析需用户单独开启。</string>
 </resources>
