@@ -221,8 +221,10 @@ private fun GrokSocialApp() {
                                         status = "正在请求 AI…"
                                         scope.launch {
                                             val reply = withContext(Dispatchers.IO) {
-                                                AiClient.complete(context, (prior + ChatMessage("user", value, System.currentTimeMillis()))
-                                                    .takeLast(20).map { it.role to it.text })
+                                                runCatching {
+                                                    AiClient.complete(context, (prior + ChatMessage("user", value, System.currentTimeMillis()))
+                                                        .takeLast(20).map { it.role to it.text })
+                                                }
                                             }
                                             isLoading = false
                                             if (reply.isSuccess) {
