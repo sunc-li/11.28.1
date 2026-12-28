@@ -19,6 +19,12 @@ class ScreenReaderService : AccessibilityService() {
     private var analysisJob: Job? = null
     private var lastSnapshot: String = ""
 
+    override fun onServiceConnected() {
+        super.onServiceConnected()
+        getSharedPreferences("local_screen_context", MODE_PRIVATE).edit()
+            .putString("capture_state", "无障碍服务已连接，等待可访问文字").apply()
+    }
+
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null) return
         if (event.eventType != AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED &&
@@ -28,24 +34,30 @@ class ScreenReaderService : AccessibilityService() {
         if (sourcePackage.isBlank() || sourcePackage == packageName) return
 
         val collected = mutableListOf<String>()
-        collectText(rootInActiveWindow, collected, 0)
+        // Some apps expose text on the event source but not in rootInActiveWindow.
+        runCatching { collectText(event.source, collected, 0) }
+        runCatching { collectText(rootInActiveWindow, collected, 0) }
         val safeLines = collected.map { it.trim() }
-            .filter { it.length in 2..300 && !looksSensitive(it) }
-            .distinct().take(50)
+            .filter { it.length in 2..500 && !looksSensitive(it) }
+            .distinct().take(80)
         val snapshot = safeLines.joinToString("\n")
-        if (snapshot.isBlank() || snapshot == lastSnapshot) return
+        if (snapshot.isBlank() || snapshot == lastSnapshot) {
+            getSharedPreferences("local_screen_context", MODE_PRIVATE).edit()
+                .putString("capture_state", "无障碍服务运行中，但当前应用没有向系统开放可读取的文字").apply()
+            return
+        }
         lastSnapshot = snapshot
 
         val prefs = getSharedPreferences("local_screen_context", MODE_PRIVATE)
         prefs.edit().putString("latest_text", snapshot)
             .putString("source_package", sourcePackage)
+            .putString("capture_state", "已读取到屏幕文字")
             .putLong("captured_at", System.currentTimeMillis()).apply()
         sendBroadcast(Intent(ACTION_SCREEN_TEXT_UPDATED).setPackage(packageName))
 
-        if (safeLines.size < 2) return
         analysisJob?.cancel()
         analysisJob = serviceScope.launch {
-            delay(1200)
+            delay(650)
             if (!LocalAiEngine.isModelReady(this@ScreenReaderService)) {
                 prefs.edit().putString("latest_analysis", "本地 AI 模型尚未准备好，请先打开助手完成首次模型下载。").apply()
                 sendBroadcast(Intent(ACTION_ANALYSIS_UPDATED).setPackage(packageName))
@@ -53,7 +65,7 @@ class ScreenReaderService : AccessibilityService() {
             }
             prefs.edit().putString("latest_analysis", "检测到聊天内容，正在本机分析…").apply()
             sendBroadcast(Intent(ACTION_ANALYSIS_UPDATED).setPackage(packageName))
-            runCatching { LocalAiEngine.analyze(this@ScreenReaderService, snapshot.takeLast(1000)) }
+            runCatching { LocalAiEngine.analyze(this@ScreenReaderService, snapshot.takeLast(1800)) }
                 .onSuccess { result ->
                     prefs.edit().putString("latest_analysis", result)
                         .putLong("analysis_at", System.currentTimeMillis()).apply()
@@ -84,7 +96,10 @@ class ScreenReaderService : AccessibilityService() {
             text.contains("银行卡") || text.contains("密码")
     }
 
-    override fun onInterrupt() = Unit
+    override fun onInterrupt() {
+        getSharedPreferences("local_screen_context", MODE_PRIVATE).edit()
+            .putString("capture_state", "无障碍读取被系统中断").apply()
+    }
 
     override fun onDestroy() {
         analysisJob?.cancel()
