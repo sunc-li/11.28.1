@@ -63,11 +63,15 @@ private fun GrokSocialApp() {
     var status by remember { mutableStateOf("离线基础分析已就绪，无需下载大模型") }
     var analysis by remember { mutableStateOf("") }
     var screenText by remember { mutableStateOf("") }
+    var captureState by remember { mutableStateOf("尚未检测") }
+    var overlayState by remember { mutableStateOf("尚未启动") }
 
     fun refreshLocalData() {
         val prefs = context.getSharedPreferences("local_screen_context", 0)
         analysis = prefs.getString("latest_analysis", "").orEmpty()
         screenText = prefs.getString("latest_text", "").orEmpty()
+        captureState = prefs.getString("capture_state", "无障碍服务尚未报告状态").orEmpty()
+        overlayState = prefs.getString("overlay_state", "悬浮窗尚未启动").orEmpty()
     }
 
     LaunchedEffect(Unit) {
@@ -164,6 +168,8 @@ private fun GrokSocialApp() {
                             Text("实时分析建议", style = MaterialTheme.typography.titleLarge)
                             OutlinedButton(onClick = { refreshLocalData() }) { Text("刷新") }
                         }
+                        Text("屏幕读取：$captureState", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("悬浮窗：$overlayState", color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Text(analysis.ifBlank { "尚未收到分析结果。打开聊天界面并确保无障碍服务已启用。" })
                     }
                 }
