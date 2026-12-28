@@ -27,6 +27,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -42,6 +44,7 @@ import androidx.compose.ui.unit.dp
 import com.suncli.groksocial.accessibility.ScreenReaderService
 import com.suncli.groksocial.capture.ScreenOcrService
 import com.suncli.groksocial.ai.LocalAiEngine
+import com.suncli.groksocial.ai.DeepSeekSettings
 import com.suncli.groksocial.overlay.OverlayService
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
@@ -60,16 +63,16 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun GrokSocialApp() {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     var modelReady by remember { mutableStateOf(LocalAiEngine.isModelReady(context)) }
-    var downloading by remember { mutableStateOf(false) }
-    var progress by remember { mutableFloatStateOf(0f) }
     var status by remember { mutableStateOf("本机规则分析已就绪（非大模型）") }
     var analysis by remember { mutableStateOf("") }
     var screenText by remember { mutableStateOf("") }
     var captureState by remember { mutableStateOf("尚未检测") }
     var ocrState by remember { mutableStateOf("尚未启动") }
     var overlayState by remember { mutableStateOf("尚未启动") }
+    var deepSeekKeyInput by remember { mutableStateOf("") }
+    var hasDeepSeekKey by remember { mutableStateOf(DeepSeekSettings.hasKey(context)) }
+    var cloudEnabled by remember { mutableStateOf(context.getSharedPreferences("local_screen_context", 0).getBoolean("deepseek_enabled", false)) }
 
     val projectionManager = remember {
         context.getSystemService(android.content.Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
@@ -116,37 +119,64 @@ private fun GrokSocialApp() {
                 Text("悬浮式实时聊天分析助手", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Card(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("本机规则分析（非大模型）", style = MaterialTheme.typography.titleLarge)
-                        Text("当前版本使用本机关键词规则给出基础提示，不是大语言模型；语音转写、字幕 OCR 和云端大模型尚未接入。")
-                        if (downloading) {
-                            LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
-                            Text("模型下载中：${(progress * 100).toInt()}%")
-                        }
+                        Text("本机离线军师", style = MaterialTheme.typography.titleLarge)
+                        Text("默认使用本机规则分析，不上传聊天内容；可提供多种回复风格。它不是大语言模型。")
+                        Text(status, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+
+                Card(Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("可选云端大模型 · DeepSeek", style = MaterialTheme.typography.titleLarge)
+                        Text("默认关闭。只有你保存 API Key 并主动开启后，识别到的聊天文字才会发送到 DeepSeek；可能产生 API 费用。密钥使用 Android Keystore 加密保存在本机。")
+                        OutlinedTextField(
+                            value = deepSeekKeyInput,
+                            onValueChange = { deepSeekKeyInput = it },
+                            label = { Text("DeepSeek API Key") },
+                            placeholder = { Text(if (hasDeepSeekKey) "已保存密钥；输入新密钥可替换" else "粘贴你自己的 API Key") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
                         Button(
                             onClick = {
-                                if (!downloading && !modelReady) {
-                                    downloading = true
-                                    status = "正在下载本地 AI 模型…"
-                                    scope.launch {
-                                        runCatching {
-                                            LocalAiEngine.ensureModel(context) { downloaded, total ->
-                                                if (total > 0) scope.launch { progress = (downloaded.toFloat() / total).coerceIn(0f, 1f) }
-                                            }
-                                        }.onSuccess {
-                                            modelReady = true
-                                            progress = 1f
-                                            status = "离线基础分析已就绪"
-                                        }.onFailure {
-                                            status = "离线分析已就绪"
-                                        }
-                                        downloading = false
+                                runCatching { DeepSeekSettings.save(context, deepSeekKeyInput.trim()) }
+                                    .onSuccess {
+                                        hasDeepSeekKey = true
+                                        deepSeekKeyInput = ""
+                                        status = "DeepSeek 密钥已加密保存"
+                                    }
+                                    .onFailure { status = "密钥保存失败：${it.message}" }
+                            },
+                            enabled = deepSeekKeyInput.isNotBlank(),
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text("加密保存 API Key") }
+                        Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                            Text("允许云端分析", modifier = Modifier.weight(1f))
+                            Switch(
+                                checked = cloudEnabled,
+                                onCheckedChange = { enabled ->
+                                    if (enabled && !hasDeepSeekKey) {
+                                        status = "请先保存 DeepSeek API Key"
+                                    } else {
+                                        cloudEnabled = enabled
+                                        context.getSharedPreferences("local_screen_context", 0).edit()
+                                            .putBoolean("deepseek_enabled", enabled).apply()
+                                        status = if (enabled) "云端分析已开启：聊天文字会发送给 DeepSeek" else "已关闭云端分析，恢复本机处理"
                                     }
                                 }
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                context.getSharedPreferences("local_screen_context", 0).edit().putBoolean("deepseek_enabled", false).apply()
+                                DeepSeekSettings.clear(context)
+                                cloudEnabled = false
+                                hasDeepSeekKey = false
+                                deepSeekKeyInput = ""
+                                status = "已关闭云端分析并清除本机密钥"
                             },
-                            enabled = !downloading && !modelReady,
                             modifier = Modifier.fillMaxWidth()
-                        ) { Text("已就绪：无需下载模型") }
-                        Text(status, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        ) { Text("关闭云端并清除 API Key") }
                     }
                 }
 
