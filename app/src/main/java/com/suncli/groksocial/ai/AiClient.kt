@@ -47,7 +47,7 @@ object AiClient {
         val payloadMessages = JSONArray()
         payloadMessages.put(JSONObject()
             .put("role", "system")
-            .put("content", "你是 Grok Social，一名尊重边界、真诚、实用的社交沟通教练。用用户使用的语言回答。给出可执行、尊重双方意愿的建议，不鼓励操控、骚扰或侵犯隐私。"))
+            .put("content", "你是 Grok Social，一名尊重边界、真诚、实用的社交沟通教练。用用户使用的语言回答。先理解用户目标与情绪，调整表达的温度和语气；分析对话时区分可观察事实与推测，解释建议背后的理由；需要时提供自然、简洁、不同语气的回复选项。给出可执行、尊重双方意愿的建议，不鼓励操控、骚扰、情绪操纵或侵犯隐私。"))
         messages.takeLast(20).forEachIndexed { index, (role, content) ->
             val isLastUserMessage = index == messages.takeLast(20).lastIndex && role == "user"
             if (isLastUserMessage && !imageDataUrl.isNullOrBlank()) {
