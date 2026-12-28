@@ -2,10 +2,7 @@ package com.suncli.groksocial.ai
 
 import android.content.Context
 
-/**
- * Locally stored self-persona and per-contact relationship notes.
- * Scores are user estimates, not inferred facts or psychological measurements.
- */
+/** Local-only persona and per-contact relationship notes. Scores are user estimates, not measured facts. */
 object RelationshipProfile {
     private const val PREFS = "relationship_profile"
 
@@ -22,35 +19,58 @@ object RelationshipProfile {
         val warmthScore: Int
     )
 
+    private fun contactKey(name: String): String =
+        "contact_" + name.trim().lowercase().hashCode().toString() + "_"
+
     fun load(context: Context): Snapshot {
         val p = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val name = p.getString("selected_contact", "") ?: ""
+        val key = contactKey(name)
         return Snapshot(
             p.getString("persona_name", "真诚自然") ?: "真诚自然",
             p.getString("persona_style", "真诚、自然、有分寸") ?: "真诚、自然、有分寸",
             p.getString("persona_goal", "先建立舒适、稳定的交流") ?: "先建立舒适、稳定的交流",
             p.getString("persona_notes", "") ?: "",
             p.getString("boundaries", "尊重拒绝，不操控、不施压、不连续轰炸") ?: "",
-            p.getString("contact_name", "") ?: "",
-            p.getString("relation_type", "朋友/待了解") ?: "朋友/待了解",
-            p.getString("relation_stage", "初识") ?: "初识",
-            p.getString("contact_notes", "") ?: "",
-            p.getInt("warmth_score", 30).coerceIn(0, 100)
+            name,
+            p.getString(key + "type", "朋友/待了解") ?: "朋友/待了解",
+            p.getString(key + "stage", "初识") ?: "初识",
+            p.getString(key + "notes", "") ?: "",
+            p.getInt(key + "score", 30).coerceIn(0, 100)
         )
     }
 
     fun save(context: Context, value: Snapshot) {
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+        val key = contactKey(value.contactName)
+        val p = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        p.edit()
             .putString("persona_name", value.personaName.take(40))
             .putString("persona_style", value.personaStyle.take(300))
             .putString("persona_goal", value.personaGoal.take(300))
             .putString("persona_notes", value.personaNotes.take(1200))
             .putString("boundaries", value.boundaries.take(500))
-            .putString("contact_name", value.contactName.take(80))
-            .putString("relation_type", value.relationType.take(80))
-            .putString("relation_stage", value.relationStage.take(80))
-            .putString("contact_notes", value.contactNotes.take(1500))
-            .putInt("warmth_score", value.warmthScore.coerceIn(0, 100))
+            .putString("selected_contact", value.contactName.take(80))
+            .putString(key + "type", value.relationType.take(80))
+            .putString(key + "stage", value.relationStage.take(80))
+            .putString(key + "notes", value.contactNotes.take(1500))
+            .putInt(key + "score", value.warmthScore.coerceIn(0, 100))
             .apply()
+        if (value.contactName.isNotBlank()) {
+            val names = p.getStringSet("contact_names", emptySet()).orEmpty().toMutableSet()
+            names.add(value.contactName.take(80))
+            p.edit().putStringSet("contact_names", names).apply()
+        }
+    }
+
+    fun savedContacts(context: Context): List<String> =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getStringSet("contact_names", emptySet()).orEmpty().toList().sorted()
+
+    fun switchContact(context: Context, current: Snapshot, name: String): Snapshot {
+        save(context, current)
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putString("selected_contact", name.take(80)).apply()
+        return load(context)
     }
 
     fun buildPromptContext(context: Context): String {
