@@ -19,6 +19,9 @@
         android:supportsRtl="true"
         android:theme="@android:style/Theme.Material.Light.NoActionBar">
         <activity
+            android:name=".RelationshipCoachActivity"
+            android:exported="false" />
+        <activity
             android:name=".MainActivity"
             android:launchMode="singleTop"
             android:exported="true">
