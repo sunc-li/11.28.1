@@ -177,7 +177,8 @@ class ScreenReaderService : AccessibilityService() {
             prefs.edit().putString("contact_display_name", contactName).apply()
         }
         val transcript = chatLines.joinToString("\n") { line ->
-            "[${line.attribution.sender.label}·置信度${line.attribution.confidence}·${line.attribution.evidence}]：${line.text}"
+            // Keep the stable "对方：" prefix consumed by the offline idle-topic parser.
+            "${line.attribution.sender.label}：${line.text}"
         }
         updateImageOpeners(transcript, uiState.imageDescriptions, prefs)
 
