@@ -164,6 +164,17 @@ private fun GrokSocialApp() {
 
                 Card(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("使用手册 · 必须开启的权限", style = MaterialTheme.typography.titleLarge)
+                        Text("① 无障碍服务：进入系统设置 → 无障碍 → Grok Social → 开启，用于读取聊天应用开放的文字。")
+                        Text("② 显示在其他应用上层：在系统弹窗中允许，用于把半透明分析面板显示在聊天界面上方。")
+                        Text("③ 后台运行：若手机自动关闭悬浮窗，请在电池/后台管理中允许 Grok Social 后台运行。")
+                        Text("注意：当前版本没有麦克风语音转写、内部播放音频捕获或屏幕字幕 OCR，因此现在不需要开启麦克风或屏幕录制权限。相关功能尚未完成。")
+                        Text("详细手册：仓库根目录 USER_MANUAL.md。")
+                    }
+                }
+
+                Card(Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
                             Text("实时分析建议", style = MaterialTheme.typography.titleLarge)
                             OutlinedButton(onClick = { refreshLocalData() }) { Text("刷新") }
