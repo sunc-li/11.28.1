@@ -1,5 +1,6 @@
 package com.suncli.groksocial
 
+import android.Manifest
 import android.content.ComponentName
 import android.content.Intent
 import android.os.Bundle
@@ -8,6 +9,7 @@ import android.provider.Settings
 import android.media.projection.MediaProjectionManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Arrangement
@@ -43,6 +45,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.suncli.groksocial.accessibility.ScreenReaderService
 import com.suncli.groksocial.capture.ScreenOcrService
+import com.suncli.groksocial.capture.LiveSpeechService
 import com.suncli.groksocial.ai.LocalAiEngine
 import com.suncli.groksocial.ai.DeepSeekSettings
 import com.suncli.groksocial.overlay.OverlayService
@@ -70,6 +73,7 @@ private fun GrokSocialApp() {
     var ocrText by remember { mutableStateOf("") }
     var captureState by remember { mutableStateOf("尚未检测") }
     var ocrState by remember { mutableStateOf("尚未启动") }
+    var speechState by remember { mutableStateOf("尚未启动") }
     var overlayState by remember { mutableStateOf("尚未启动") }
     var deepSeekKeyInput by remember { mutableStateOf("") }
     var hasDeepSeekKey by remember { mutableStateOf(DeepSeekSettings.hasKey(context)) }
@@ -78,6 +82,17 @@ private fun GrokSocialApp() {
     val projectionManager = remember {
         context.getSystemService(android.content.Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
     }
+    val microphonePermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            val speechIntent = Intent(context, LiveSpeechService::class.java)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) context.startForegroundService(speechIntent)
+            else context.startService(speechIntent)
+            status = "麦克风权限已授予，实时语音识别已启动"
+        } else status = "未授予麦克风权限，语音识别未启动"
+    }
+
     val screenCaptureLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
@@ -101,6 +116,7 @@ private fun GrokSocialApp() {
         ocrText = prefs.getString("latest_ocr_text", "").orEmpty()
         captureState = prefs.getString("capture_state", "无障碍服务尚未报告状态").orEmpty()
         ocrState = prefs.getString("ocr_state", "屏幕 OCR 尚未启动").orEmpty()
+        speechState = prefs.getString("speech_state", "实时语音识别尚未启动").orEmpty()
         overlayState = prefs.getString("overlay_state", "悬浮窗尚未启动").orEmpty()
     }
 
@@ -213,6 +229,24 @@ private fun GrokSocialApp() {
                             modifier = Modifier.fillMaxWidth()
                         ) { Text("3. 启动半透明顶部悬浮面板") }
                         OutlinedButton(
+                            onClick = {
+                                if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                                    val speechIntent = Intent(context, LiveSpeechService::class.java)
+                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) context.startForegroundService(speechIntent)
+                                    else context.startService(speechIntent)
+                                    status = "实时语音识别已启动"
+                                } else microphonePermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text("5. 开启实时麦克风语音识别") }
+                        OutlinedButton(
+                            onClick = {
+                                context.stopService(Intent(context, LiveSpeechService::class.java))
+                                status = "实时语音识别已停止"
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text("停止麦克风监听") }
+                        OutlinedButton(
                             onClick = { screenCaptureLauncher.launch(projectionManager.createScreenCaptureIntent()) },
                             modifier = Modifier.fillMaxWidth()
                         ) { Text("4. 授权当前屏幕 OCR（Android 系统会提示录屏）") }
@@ -249,6 +283,7 @@ private fun GrokSocialApp() {
                         }
                         Text("无障碍读取：$captureState", color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Text("屏幕 OCR：$ocrState", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("实时语音：$speechState", color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Text("悬浮窗：$overlayState", color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Text(analysis.ifBlank { "尚未收到分析结果。打开聊天界面并确保无障碍服务已启用。" })
                     }
