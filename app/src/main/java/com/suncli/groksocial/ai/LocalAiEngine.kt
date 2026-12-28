@@ -116,9 +116,10 @@ object LocalAiEngine {
 
     fun suggestIdle(context: Context, chatContext: String): String {
         val lines = chatContext.lines().map { it.trim() }.filter { it.isNotBlank() }
-        val latestOther = lines.lastOrNull { it.startsWith("对方：") || it.startsWith("对方:") }
-            ?.substringAfter("：")?.ifBlank { null }
-            ?: lines.lastOrNull { it.startsWith("对方:") }?.substringAfter(":")?.trim()
+        val latestOtherLine = lines.lastOrNull { it.startsWith("对方：") || it.startsWith("对方:") }
+        val latestOther = latestOtherLine?.let {
+            it.substringAfter(if (it.startsWith("对方：")) "：" else ":").trim()
+        }?.takeIf { it.isNotBlank() }
         if (latestOther.isNullOrBlank()) {
             return "分析：当前没有可靠识别到对方最近发言，先不要凭空编造话题。\n" +
                 "自然：刚才聊到这里，我突然想到还有个小问题想问你，你最近有什么新鲜事吗？\n" +
