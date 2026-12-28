@@ -3,8 +3,8 @@ package com.suncli.groksocial.ai
 import android.content.Context
 
 /**
- * Offline-first analyzer. First launch requires no model download, account, API key or network.
- * A remote DeepSeek provider can be added as an explicit opt-in enhancement in a later setting.
+ * Offline-first heuristic coach. This is deliberately labelled as rules, not an LLM.
+ * It produces several response styles and separates observable cues from uncertain inference.
  */
 object LocalAiEngine {
     fun isModelReady(context: Context): Boolean = true
@@ -14,37 +14,77 @@ object LocalAiEngine {
     }
 
     suspend fun analyze(context: Context, chatContext: String): String {
-        val lines = chatContext.lines().map { it.trim() }.filter { it.isNotBlank() }.takeLast(30)
+        val lines = chatContext.lines().map { it.trim() }
+            .filter { it.isNotBlank() }.takeLast(40)
         require(lines.isNotEmpty()) { "没有识别到可分析的聊天文字" }
         val joined = lines.joinToString(" ")
         val lower = joined.lowercase()
 
-        val tone = when {
-            listOf("想你", "喜欢你", "爱你", "亲亲", "抱抱", "暧昧", "宝贝", "😘", "❤️", "😍").any { it in joined } ->
-                "语气观察：出现了亲近或暧昧表达，可能是在拉近距离；仅凭文字不能确定对方真实意图。"
-            listOf("生气", "烦", "别烦我", "算了", "无语", "不想聊").any { it in joined } ->
-                "语气观察：文字中可能带有烦躁或疏离情绪，建议先降低交流压力。"
-            listOf("哈哈", "😂", "🤣", "笑死", "有趣").any { it in joined } ->
-                "语气观察：对话中有轻松、玩笑的信号。"
-            listOf("？", "吗", "怎么", "为什么", "哪儿", "哪里").any { it in joined } ->
-                "语气观察：对方可能在寻求信息或进一步了解，可以针对问题回应。"
-            else -> "语气观察：目前信息有限，暂未发现明确的情绪或关系信号。"
+        val boundary = listOf("不想", "不要", "别联系", "拒绝", "不舒服", "停止", "别这样")
+            .any { it in joined }
+        val positive = listOf("想你", "喜欢你", "爱你", "亲亲", "抱抱", "暧昧", "宝贝", "😘", "❤️", "😍")
+            .any { it in joined }
+        val tense = listOf("生气", "烦", "别烦我", "算了", "无语", "不想聊", "随便")
+            .any { it in joined }
+        val playful = listOf("哈哈", "😂", "🤣", "笑死", "有趣", "哈哈哈").any { it in joined }
+        val question = listOf("？", "吗", "怎么", "为什么", "哪儿", "哪里").any { it in joined }
+
+        val signals = buildList {
+            if (positive) add("亲近信号：出现喜欢、想念或亲昵称呼等表达。")
+            if (tense) add("压力信号：出现烦躁、疏离或结束话题的表达。")
+            if (playful) add("轻松信号：出现笑声或玩笑表达。")
+            if (question) add("互动信号：出现疑问或进一步了解的提问。")
+            if (signalsEmptyPlaceholder()) add("可观察信号有限：目前没有足够明显的情绪线索。")
         }
 
-        val reply = when {
-            listOf("不想", "不要", "别联系", "拒绝", "不舒服", "停止").any { it in joined } ->
-                "回复参考： “好，我尊重你的想法，不勉强。你愿意聊的时候再说。”"
-            listOf("想你", "喜欢你", "爱你", "亲亲", "抱抱", "宝贝").any { it in joined } ->
-                "回复参考： “你这么说让我有点心动。你现在最想和我分享什么？”"
-            listOf("在吗", "干嘛呢", "忙吗", "有空吗").any { it in joined } ->
-                "回复参考： “在呀，刚好有空。你怎么啦？”"
-            listOf("谢谢", "感谢").any { it in joined } ->
-                "回复参考： “不客气，能帮到你就好。”"
-            else -> "回复参考： “我想听听你的想法，你可以再多说一点。”"
+        val assessment = when {
+            boundary -> "优先尊重边界。对方可能在表达拒绝或不适，不要追问、施压或连续发送消息。"
+            tense -> "建议先降低交流强度，回应对方表达的感受，不急于争辩或要求解释。"
+            positive -> "对话出现亲近表达，可以自然回应，但不要仅凭几个词就认定关系或承诺。"
+            question -> "对方似乎在寻求信息或了解，可以直接回答问题，再留一个轻松的交流入口。"
+            else -> "上下文不足，先用开放式问题澄清，不急着推断对方的真实想法。"
         }
 
-        return "$tone\n对话趋势：这是基于当前可见文字的初步判断，建议结合前后文，不要把推测当成事实。\n$reply\n\n当前使用离线基础分析，不会把聊天内容发送到云端。"
+        val natural = when {
+            boundary -> "好，我尊重你的感受，不勉强。你想聊的时候再说。"
+            tense -> "我听到了，先不急着争论。你希望我怎么做会更舒服？"
+            positive -> "听你这么说我挺开心的。你今天过得怎么样？"
+            question -> "我可以跟你说说。你更想先了解哪一部分？"
+            else -> "我想更准确地理解你，你愿意多说一点吗？"
+        }
+        val warm = when {
+            boundary -> "收到，我会给你空间，也尊重你的决定。"
+            tense -> "感觉这件事让你不太舒服，我愿意先听你说。"
+            positive -> "你这样说让我心情很好，也想多了解你一点。"
+            else -> "我在认真听，你的想法对我挺重要的。"
+        }
+        val light = when {
+            boundary -> "明白，那我先不打扰啦。"
+            tense -> "先暂停一下，咱们缓一缓再聊。"
+            positive -> "这句话有点甜，我先记下了。"
+            else -> "哈哈，那你接着说，我听着呢。"
+        }
+
+        return buildString {
+            appendLine("【军师分析 · 本机规则版】")
+            appendLine("可观察到的信号：")
+            signals.forEach { appendLine("• $it") }
+            appendLine()
+            appendLine("【当前建议】")
+            appendLine(assessment)
+            appendLine()
+            appendLine("【回复候选】")
+            appendLine("自然：$natural")
+            appendLine("温和：$warm")
+            appendLine("轻松：$light")
+            appendLine()
+            appendLine("【判断边界】")
+            appendLine("以上只根据当前可读取文字作启发式提示，不代表对方真实心理；请结合完整上下文自行判断。")
+            appendLine("当前为离线规则分析，不是 DeepSeek 或其他大模型；内容仅在本机处理。")
+        }
     }
+
+    private fun signalsEmptyPlaceholder(): Boolean = true
 
     fun close() = Unit
 }
