@@ -92,6 +92,7 @@ private fun GrokSocialApp(requestScreenCapture: Boolean = false) {
     var deepSeekKeyInput by remember { mutableStateOf("") }
     var hasDeepSeekKey by remember { mutableStateOf(DeepSeekSettings.hasKey(context)) }
     var cloudEnabled by remember { mutableStateOf(context.getSharedPreferences("local_screen_context", 0).getBoolean("deepseek_enabled", false)) }
+    var selectedSection by remember { mutableStateOf("home") }
 
     val projectionManager = remember {
         context.getSystemService(android.content.Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
@@ -160,14 +161,43 @@ private fun GrokSocialApp(requestScreenCapture: Boolean = false) {
             ) {
                 Text("Grok Social", style = MaterialTheme.typography.headlineMedium)
                 Text("悬浮式实时聊天分析助手", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("选择功能模块，进入后再查看详细设置", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                        listOf("home" to "首页", "floating" to "悬浮助手", "cloud" to "DeepSeek").forEach { item ->
+                            OutlinedButton(onClick = { selectedSection = item.first }, modifier = Modifier.weight(1f)) { Text(item.second) }
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                        listOf("profile" to "人设档案", "status" to "识别状态").forEach { item ->
+                            OutlinedButton(onClick = { selectedSection = item.first }, modifier = Modifier.weight(1f)) { Text(item.second) }
+                        }
+                    }
+                }
+                if (selectedSection == "home") {
                 Card(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("本机离线军师", style = MaterialTheme.typography.titleLarge)
+                        if (selectedSection == "home") {
+                    Card(Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("功能入口", style = MaterialTheme.typography.titleLarge)
+                            Text("聊天分析只会在你打开聊天输入框、光标聚焦且键盘显示时触发。浏览屏幕时只在本机读取，不调用 DeepSeek。")
+                            Button(onClick = { selectedSection = "floating" }, modifier = Modifier.fillMaxWidth()) { Text("设置悬浮助手与权限") }
+                            Button(onClick = { selectedSection = "cloud" }, modifier = Modifier.fillMaxWidth()) { Text("DeepSeek 云端模型设置") }
+                            Button(onClick = { selectedSection = "profile" }, modifier = Modifier.fillMaxWidth()) { Text("人设与联系人关系档案") }
+                            Button(onClick = { selectedSection = "status" }, modifier = Modifier.fillMaxWidth()) { Text("查看识别状态与最近内容") }
+                        }
+                    }
+                }
+                Text("本机离线军师", style = MaterialTheme.typography.titleLarge)
                         Text("默认使用本机规则分析，不上传聊天内容；可提供多种回复风格。它不是大语言模型。")
                         Text(status, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
 
+                }
+
+                if (selectedSection == "profile") {
                 RelationshipProfileCard()
 
                 Card(Modifier.fillMaxWidth()) {
@@ -180,6 +210,9 @@ private fun GrokSocialApp(requestScreenCapture: Boolean = false) {
                     }
                 }
 
+                }
+
+                if (selectedSection == "cloud") {
                 Card(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("可选云端大模型 · DeepSeek", style = MaterialTheme.typography.titleLarge)
@@ -236,6 +269,9 @@ private fun GrokSocialApp(requestScreenCapture: Boolean = false) {
                     }
                 }
 
+                }
+
+                if (selectedSection == "floating") {
                 Card(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("启用实时悬浮助手", style = MaterialTheme.typography.titleLarge)
@@ -302,6 +338,9 @@ private fun GrokSocialApp(requestScreenCapture: Boolean = false) {
                     }
                 }
 
+                }
+
+                if (selectedSection == "floating") {
                 Card(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("使用手册 · 必须开启的权限", style = MaterialTheme.typography.titleLarge)
@@ -334,6 +373,9 @@ private fun GrokSocialApp(requestScreenCapture: Boolean = false) {
                     }
                 }
 
+                }
+
+                if (selectedSection == "status") {
                 Card(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("最近识别的屏幕文字", style = MaterialTheme.typography.titleMedium)
@@ -344,6 +386,8 @@ private fun GrokSocialApp(requestScreenCapture: Boolean = false) {
                             screenText = ""
                         }) { Text("清除本机屏幕内容") }
                     }
+                }
+
                 }
 
                 Text(
