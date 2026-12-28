@@ -1,10 +1,15 @@
 package com.suncli.groksocial
 
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -27,6 +32,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import android.util.Base64
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -62,6 +69,10 @@ private fun GrokSocialApp() {
     }
     val scope = rememberCoroutineScope()
     var input by remember { mutableStateOf("") }
+    var selectedPhotoUri by remember { mutableStateOf<Uri?>(null) }
+    val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        selectedPhotoUri = uri
+    }
     var messages by remember { mutableStateOf(loadMessages(prefs)) }
     var showHistory by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
@@ -203,6 +214,15 @@ private fun GrokSocialApp() {
                         OutlinedButton(onClick = { input = "请帮我把下面这段话改得自然、真诚、有礼貌，同时保留我的原意：" }) { Text("润色表达") }
                     }
                     item {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(onClick = {
+                                photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                            }, enabled = !isLoading) { Text("选择照片进行分析") }
+                            if (selectedPhotoUri != null) {
+                                Text("已选择照片", color = MaterialTheme.colorScheme.primary)
+                                TextButton(onClick = { selectedPhotoUri = null }) { Text("移除") }
+                            }
+                        }
                         OutlinedTextField(
                             value = input,
                             onValueChange = { input = it },
@@ -213,14 +233,18 @@ private fun GrokSocialApp() {
                         )
                         Button(
                             onClick = {
-                                val value = input.trim()
+                                val value = input.trim().ifBlank {
+                                    if (selectedPhotoUri != null) "请分析这张照片的构图、光线、表达效果，并给出自然、尊重隐私的建议。" else ""
+                                }
                                 if (value.isNotEmpty() && !isLoading) {
                                     if (!configured) {
                                         status = "请先配置 AI 服务和 API Key"
                                         showSettings = true
                                     } else {
                                         val prior = messages.toList()
-                                        messages = prior + ChatMessage("user", value, System.currentTimeMillis())
+                                        val photoToSend = selectedPhotoUri
+                                        selectedPhotoUri = null
+                                        messages = prior + ChatMessage("user", value + if (photoToSend != null) "\\n[附带照片]" else "", System.currentTimeMillis())
                                         saveMessages(prefs, messages)
                                         input = ""
                                         isLoading = true
@@ -228,8 +252,9 @@ private fun GrokSocialApp() {
                                         scope.launch {
                                             val reply = withContext(Dispatchers.IO) {
                                                 runCatching {
+                                                    val imageDataUrl = photoToSend?.let { uriToDataUrl(context, it) }
                                                     AiClient.complete(context, (prior + ChatMessage("user", value, System.currentTimeMillis()))
-                                                        .takeLast(20).map { it.role to it.text })
+                                                        .takeLast(20).map { it.role to it.text }, imageDataUrl)
                                                 }
                                             }
                                             isLoading = false
@@ -248,7 +273,7 @@ private fun GrokSocialApp() {
                                 }
                             },
                             modifier = Modifier.fillMaxWidth(),
-                            enabled = input.isNotBlank() && !isLoading
+                            enabled = (input.isNotBlank() || selectedPhotoUri != null) && !isLoading
                         ) { Text(if (isLoading) "正在思考…" else "发送给 AI") }
                     }
                 }
@@ -334,4 +359,28 @@ private fun saveMessages(prefs: android.content.SharedPreferences, messages: Lis
         array.put(JSONObject().put("role", message.role).put("text", message.text).put("time", message.time))
     }
     prefs.edit().putString("messages", array.toString()).apply()
+}
+
+
+private fun uriToDataUrl(context: android.content.Context, uri: Uri): String {
+    val resolver = context.contentResolver
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    resolver.openInputStream(uri).use { stream ->
+        requireNotNull(stream) { "无法读取所选照片" }
+        BitmapFactory.decodeStream(stream, null, bounds)
+    }
+    var sample = 1
+    while (bounds.outWidth / sample > 1600 || bounds.outHeight / sample > 1600) sample *= 2
+    val options = BitmapFactory.Options().apply { inSampleSize = sample.coerceAtLeast(1) }
+    val bitmap = resolver.openInputStream(uri).use { stream ->
+        requireNotNull(stream) { "无法读取所选照片" }
+        BitmapFactory.decodeStream(stream, null, options)
+    } ?: error("照片格式无法识别")
+    return try {
+        val output = ByteArrayOutputStream()
+        bitmap.compress(Bitmap.CompressFormat.JPEG, 82, output)
+        "data:image/jpeg;base64," + Base64.encodeToString(output.toByteArray(), Base64.NO_WRAP)
+    } finally {
+        bitmap.recycle()
+    }
 }
