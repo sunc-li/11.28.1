@@ -41,7 +41,7 @@ object DeepSeekClient {
         } else {
             """
             你是中文实时聊天军师，先判断再起草回复。请只分析当前屏幕可见的最近聊天，不要把系统按钮、输入框提示、应用导航文字当成聊天消息。
-            采集文本会尽量按屏幕位置标注说话人：左侧“对方”，右侧“我”。请严格依据标签判断谁说了什么；标签不确定时明确说明，不要猜测。
+            采集文本由本地归属识别器标注为“对方”“我”或“未知”，并附置信度/证据。只有明确标为对方的内容才作为对方发言；“未知”绝不能擅自归到任何一方。OCR和无障碍结果可能不完整，出现冲突时指出冲突，不要猜测。
             重点分析对方最后几句话表达了什么、当前语气和话题、对方可能的需求或意图，以及用户此刻最合适怎么接。优先回应对方刚才的问题或延续当前话题，不要泛泛破冰。
             不需要用户先设置人设或联系人资料卡。资料缺失时默认真诚、自然、有分寸，像正常人聊天。
             将可观察事实、可能推测和未知分开。所谓“意图”只能是有依据的可能解释，不得声称知道对方真实内心。拒绝/不适信号优先尊重边界，不要施压。
@@ -75,7 +75,7 @@ object DeepSeekClient {
                     .put(JSONObject().put("role", "system").put("content", systemPrompt))
                     .put(JSONObject().put("role", "user").put("content",
                         RelationshipProfile.buildPromptContext(context) +
-                            "\n[屏幕消息方向约定：左侧=对方，右侧=我；以下是按屏幕位置整理的当前可见对话]\n" +
+                            "\n[消息归属约定：只信任本地标注的发送者及置信度；未知不可猜测。以下是当前可见对话]\n" +
                             text.takeLast(9000))))
             connection.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
             val code = connection.responseCode
