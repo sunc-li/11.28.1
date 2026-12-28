@@ -1,46 +1,41 @@
 # Grok Social AI 助手
 
-一个 Kotlin + Jetpack Compose 原生 Android 应用：在用户授权后读取当前聊天界面向 Android 无障碍服务开放的文字，并使用本机大语言模型生成实时沟通建议。
+Grok Social 是一款 Android 悬浮聊天分析助手的开发项目。当前 0.4.0 是调试版本，不应视为完整功能版本。
 
-## 产品工作方式
+## 当前实现
 
-1. 安装并打开应用。
-2. 首次启动即可使用离线基础分析；不下载大模型、不需要账号、API Key 或网络。DeepSeek 仅作为后续可选增强，不会默认发送聊天内容到云端。
-3. 在 Android 系统设置中主动开启屏幕文字辅助权限，并允许显示在其他应用上层。
-4. 点击“启动悬浮实时助手”。
-5. 打开支持的聊天应用。检测到可访问文字变化后，应用会短暂防抖并在手机本地分析；悬浮卡片显示分析摘要，点击卡片可查看详情。
+- 用户开启 Android 无障碍服务后，尝试读取当前应用通过 Accessibility API 暴露的文字。
+- 对读取到的文字执行本机关键词/规则分析，给出有限的语气提示和回复模板；这不是大语言模型。
+- 用户允许“显示在其他应用上层”后，显示可拖动、可关闭的半透明悬浮面板，自动刷新分析摘要。
+- 面板以外区域应可继续操作底层聊天应用。
 
-## 本地 AI 与网络
+## 当前未实现
 
-- 基础聊天分析在设备本机运行，不接入任何大模型。
-- 默认模型：litert-community/Qwen3-0.6B-int4 的 qwen3_0.6b_nothink_q4_block32_ekv1280.litertlm，INT4 量化，约 332 MB，Apache-2.0。
-- 模型只在首次使用时从 Hugging Face 下载到应用私有目录；下载完成后推理不需要网络，也不会把聊天文字发送到云端 AI 服务。
-- 本地模型会占用较多内存（约 1 GB 级别，因设备而异）。低内存设备可能无法稳定运行。
-- 模型下载失败可重试；模型文件只保存在应用私有存储中。
+- 麦克风语音转写。
+- 其他应用内部播放音频捕获与转写。
+- MediaProjection 屏幕捕获和字幕 OCR。
+- DeepSeek/ChatGPT 等云端大模型接入。
+- 所有应用、所有音频和电话通话内容的完整识别。
+- 多品牌 Android 真机兼容性验证。
 
-## Android 权限和识别边界
+Android 对跨应用音频捕获有严格限制：MediaProjection 和 AudioPlaybackCapture 仍受系统授权、音频用途和来源应用策略约束；通话/语音通信流及受保护内容可能不可捕获。不能承诺“所有声音百分之百识别”。
 
-- 无障碍服务默认关闭，必须由用户在 Android 系统设置中主动开启。
-- 悬浮窗需要单独授权。
-- 只读取目标应用通过 Android Accessibility API 暴露的非输入框文字；密码和可编辑输入框会被排除。
-- 部分聊天应用、加密页面、自绘界面或受保护窗口可能不开放聊天文字，因此不能承诺所有应用和页面都能识别。
-- 屏幕识别文字和 AI 分析结果只保存在本机。用户可以在应用中清除。
-- 目前自动分析以可访问文本变化为触发条件；后续仍需在多种 Android 品牌和聊天应用真机验证误触发、漏识别和耗电情况。
+## 权限
 
-## 工程架构
+当前版本必须由用户手动开启：
+1. Android 无障碍服务：读取目标应用开放给 Accessibility API 的文字。
+2. 显示在其他应用上层：显示悬浮分析面板。
 
-- core:feature-api：模块化功能注册接口。
-- app：Compose UI、无障碍文字读取、悬浮窗和本地模型推理。
-- LocalAiEngine：本地离线聊天语气与回复建议。
-- ScreenReaderService：监听屏幕文字变化，防抖后调用本地模型。
-- OverlayService：在其他应用上层显示实时分析摘要。
+麦克风和 MediaProjection 屏幕捕获当前尚未实现，因此 0.4.0 不应要求用户开启这两类权限。后续加入语音/字幕识别时再通过 Android 系统授权流程申请。
+
+## 用户手册
+
+详细安装步骤、权限用途、识别边界和故障排查见 [USER_MANUAL.md](USER_MANUAL.md)。
 
 ## 构建
 
-构建环境：JDK 17、Android SDK 35、Gradle 8.9。
+环境：JDK 17、Android SDK 35。
 
     gradle --no-daemon :app:assembleDebug
 
-APK 输出：app/build/outputs/apk/debug/app-debug.apk。
-
-GitHub Actions 在 push 到 main 或 PR 时自动编译并上传 Debug APK。CI 编译成功不等于完成所有 Android 真机兼容性测试；正式发布还需要签名配置。
+APK 输出：app/build/outputs/apk/debug/app-debug.apk。GitHub Actions 编译成功只证明代码通过构建，不代表设备上所有权限、悬浮窗和识别链路已完成真机测试。
