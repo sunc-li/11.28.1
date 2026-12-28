@@ -212,6 +212,10 @@ private fun GrokSocialApp() {
                             OutlinedButton(onClick = { input = "请和我进行一次社交沟通模拟练习。你先扮演对方，每轮给我反馈：" }) { Text("模拟练习") }
                         }
                         OutlinedButton(onClick = { input = "请帮我把下面这段话改得自然、真诚、有礼貌，同时保留我的原意：" }) { Text("润色表达") }
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            OutlinedButton(onClick = { input = "请解读对方这段话可能传达的语气、情绪和关注点，说明判断依据，并避免把猜测当事实：" }) { Text("语气解读") }
+                            OutlinedButton(onClick = { input = "请帮我构思一条自然、有个人特色、不刻意讨好或暴露隐私的社交动态：" }) { Text("动态建议") }
+                        }
                     }
                     item {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
