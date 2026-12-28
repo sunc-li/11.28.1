@@ -34,7 +34,7 @@ object LocalAiEngine {
             if (tense) add("压力信号：出现烦躁、疏离或结束话题的表达。")
             if (playful) add("轻松信号：出现笑声或玩笑表达。")
             if (question) add("互动信号：出现疑问或进一步了解的提问。")
-            if (signalsEmptyPlaceholder()) add("可观察信号有限：目前没有足够明显的情绪线索。")
+            if (!positive && !tense && !playful && !question) add("可观察信号有限：目前没有足够明显的情绪线索。")
         }
 
         val assessment = when {
@@ -84,7 +84,6 @@ object LocalAiEngine {
         }
     }
 
-    private fun signalsEmptyPlaceholder(): Boolean = true
 
     fun close() = Unit
 }
