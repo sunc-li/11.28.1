@@ -5,6 +5,9 @@ import android.content.Intent
 import android.os.Bundle
 import android.os.Build
 import android.provider.Settings
+import android.media.projection.MediaProjectionManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Arrangement
@@ -37,6 +40,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.suncli.groksocial.accessibility.ScreenReaderService
+import com.suncli.groksocial.capture.ScreenOcrService
 import com.suncli.groksocial.ai.LocalAiEngine
 import com.suncli.groksocial.overlay.OverlayService
 import kotlinx.coroutines.launch
@@ -65,6 +69,25 @@ private fun GrokSocialApp() {
     var screenText by remember { mutableStateOf("") }
     var captureState by remember { mutableStateOf("尚未检测") }
     var overlayState by remember { mutableStateOf("尚未启动") }
+
+    val projectionManager = remember {
+        context.getSystemService(android.content.Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+    }
+    val screenCaptureLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == android.app.Activity.RESULT_OK && result.data != null) {
+            val captureIntent = Intent(context, ScreenOcrService::class.java).apply {
+                putExtra(ScreenOcrService.EXTRA_RESULT_CODE, result.resultCode)
+                putExtra(ScreenOcrService.EXTRA_RESULT_DATA, result.data)
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) context.startForegroundService(captureIntent)
+            else context.startService(captureIntent)
+            status = "屏幕 OCR 已获系统授权，正在识别可见文字"
+        } else {
+            status = "你取消了屏幕捕获授权，OCR 未启动"
+        }
+    }
 
     fun refreshLocalData() {
         val prefs = context.getSharedPreferences("local_screen_context", 0)
@@ -168,7 +191,7 @@ private fun GrokSocialApp() {
                         Text("① 无障碍服务：进入系统设置 → 无障碍 → Grok Social → 开启，用于读取聊天应用开放的文字。")
                         Text("② 显示在其他应用上层：在系统弹窗中允许，用于把半透明分析面板显示在聊天界面上方。")
                         Text("③ 后台运行：若手机自动关闭悬浮窗，请在电池/后台管理中允许 Grok Social 后台运行。")
-                        Text("注意：当前版本没有麦克风语音转写、内部播放音频捕获或屏幕字幕 OCR，因此现在不需要开启麦克风或屏幕录制权限。相关功能尚未完成。")
+                        Text("屏幕 OCR：点上方授权按钮后，Android 会显示系统录屏授权提示和捕获指示；可随时停止。麦克风语音转写和内部播放音频转写尚未接入。")
                         Text("详细手册：仓库根目录 USER_MANUAL.md。")
                     }
                 }
