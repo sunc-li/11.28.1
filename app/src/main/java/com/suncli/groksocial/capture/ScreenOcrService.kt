@@ -24,7 +24,6 @@ import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.chinese.ChineseTextRecognizerOptions
 import com.suncli.groksocial.ai.DeepSeekClient
-import com.suncli.groksocial.ai.RelationshipProfile
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -98,7 +97,6 @@ class ScreenOcrService : Service() {
                             val prefs = getSharedPreferences("local_screen_context", MODE_PRIVATE)
                             prefs.edit().putString("latest_ocr_text", text)
                                 .putLong("ocr_at", System.currentTimeMillis()).apply()
-                            RelationshipProfile.recordInteractionEvidence(this@ScreenOcrService, text)
                             // OCR supplements the existing accessibility context; do not overwrite it.
                             val combined = listOf(
                                 prefs.getString("latest_text", "").orEmpty(),
