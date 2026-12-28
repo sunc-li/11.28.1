@@ -325,6 +325,73 @@ private fun GrokSocialApp() {
     }
 }
 
+
+@Composable
+private fun RelationshipProfileCard() {
+    val context = LocalContext.current
+    var profile by remember { mutableStateOf(RelationshipProfile.load(context)) }
+    var contactInput by remember { mutableStateOf(profile.contactName) }
+    var savedNames by remember { mutableStateOf(RelationshipProfile.savedContacts(context)) }
+    var message by remember { mutableStateOf("资料仅保存在本机") }
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("我的人设资料卡", style = MaterialTheme.typography.titleLarge)
+            Text("人设会影响分析语气、回复风格和关系建议。")
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                listOf("真诚自然", "幽默风趣", "成熟稳重", "温柔体贴", "自信直接").forEach { preset ->
+                    OutlinedButton(onClick = {
+                        val style = when (preset) {
+                            "幽默风趣" -> "轻松幽默、善于接梗，但不过度油腻"
+                            "成熟稳重" -> "表达清晰、稳重克制、有担当"
+                            "温柔体贴" -> "温和耐心、善于倾听、关注感受"
+                            "自信直接" -> "坦率自信、简洁明确、尊重边界"
+                            else -> "真诚、自然、有分寸"
+                        }
+                        profile = profile.copy(personaName = preset, personaStyle = style)
+                    }) { Text(preset) }
+                }
+            }
+            OutlinedTextField(profile.personaName, { profile = profile.copy(personaName = it) }, label = { Text("人设名称") }, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(profile.personaStyle, { profile = profile.copy(personaStyle = it) }, label = { Text("表达风格 / 说话习惯") }, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(profile.personaGoal, { profile = profile.copy(personaGoal = it) }, label = { Text("沟通目标") }, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(profile.personaNotes, { profile = profile.copy(personaNotes = it) }, label = { Text("我的兴趣、职业、擅长话题等") }, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(profile.boundaries, { profile = profile.copy(boundaries = it) }, label = { Text("我的边界与原则") }, modifier = Modifier.fillMaxWidth())
+            Text("对方关系资料卡", style = MaterialTheme.typography.titleMedium)
+            OutlinedTextField(contactInput, { contactInput = it }, label = { Text("联系人名称 / 昵称") }, modifier = Modifier.fillMaxWidth())
+            Button(onClick = {
+                profile = RelationshipProfile.switchContact(context, profile, contactInput.trim())
+                contactInput = profile.contactName
+                savedNames = RelationshipProfile.savedContacts(context)
+                message = "已切换或新建独立联系人档案"
+            }, enabled = contactInput.isNotBlank(), modifier = Modifier.fillMaxWidth()) { Text("保存当前资料并切换 / 新建联系人") }
+            savedNames.forEach { name ->
+                OutlinedButton(onClick = {
+                    profile = RelationshipProfile.switchContact(context, profile, name)
+                    contactInput = name
+                    message = "已载入联系人：" + name
+                }, modifier = Modifier.fillMaxWidth()) { Text("载入：" + name) }
+            }
+            OutlinedTextField(profile.relationType, { profile = profile.copy(relationType = it) }, label = { Text("关系类型（朋友、暧昧、伴侣、同事等）") }, modifier = Modifier.fillMaxWidth())
+            Text("关系阶段：" + profile.relationStage)
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                listOf("初识", "熟悉中", "稳定互动", "暧昧观察", "亲密关系", "需要冷静").forEach { stage ->
+                    OutlinedButton(onClick = { profile = profile.copy(relationStage = stage) }) { Text(stage) }
+                }
+            }
+            OutlinedTextField(profile.contactNotes, { profile = profile.copy(contactNotes = it) }, label = { Text("对方资料与互动记录（尽量记录事实和时间）") }, modifier = Modifier.fillMaxWidth())
+            Text("亲近度主观参考：" + profile.warmthScore + "/100")
+            Slider(value = profile.warmthScore.toFloat(), onValueChange = { profile = profile.copy(warmthScore = it.toInt()) }, valueRange = 0f..100f)
+            Text("这是你手动设定的参考值，不是系统测得的好感概率。系统会结合对话证据给出趋势提示。")
+            Button(onClick = {
+                RelationshipProfile.save(context, profile)
+                savedNames = RelationshipProfile.savedContacts(context)
+                message = "人设与联系人资料已保存在本机"
+            }, modifier = Modifier.fillMaxWidth()) { Text("保存人设与关系资料卡") }
+            Text(message, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
 private fun isScreenReaderEnabled(context: android.content.Context): Boolean {
     val enabled = Settings.Secure.getString(
         context.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
