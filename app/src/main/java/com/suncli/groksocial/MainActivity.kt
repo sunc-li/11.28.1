@@ -172,6 +172,16 @@ private fun GrokSocialApp(requestScreenCapture: Boolean = false) {
 
                 Card(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("主动和军师对话", style = MaterialTheme.typography.titleLarge)
+                        Text("你可以主动汇报关系进度，军师会逐项追问对方资料、互动经历和你的目标，并按联系人长期保存在本机。")
+                        Button(onClick = {
+                            context.startActivity(Intent(context, RelationshipCoachActivity::class.java))
+                        }, modifier = Modifier.fillMaxWidth()) { Text("进入军师对话 · 建立关系档案") }
+                    }
+                }
+
+                Card(Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("可选云端大模型 · DeepSeek", style = MaterialTheme.typography.titleLarge)
                         Text("默认关闭。只有你保存 API Key 并主动开启后，识别到的聊天文字才会发送到 DeepSeek；可能产生 API 费用。密钥使用 Android Keystore 加密保存在本机。")
                         OutlinedTextField(
