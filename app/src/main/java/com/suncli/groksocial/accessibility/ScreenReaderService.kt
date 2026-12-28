@@ -122,7 +122,9 @@ class ScreenReaderService : AccessibilityService() {
         val prefs = getSharedPreferences("local_screen_context", MODE_PRIVATE)
         val root = rootInActiveWindow
         if (root == null) {
-            prefs.edit().putString("capture_state", "无障碍服务已连接，当前窗口暂未开放可读取内容").apply()
+            prefs.edit().putBoolean("compose_active", false)
+                .putLong("compose_active_at", 0L)
+                .putString("capture_state", "无障碍服务已连接，当前窗口暂未开放可读取内容").apply()
             return
         }
         val sourcePackage = root.packageName?.toString().orEmpty().ifBlank { eventPackage }
@@ -160,7 +162,9 @@ class ScreenReaderService : AccessibilityService() {
         val composeActive = uiState.inputFocused && uiState.keyboardVisible
         prefs.edit().putBoolean("input_focused", uiState.inputFocused)
             .putBoolean("keyboard_visible", uiState.keyboardVisible)
-            .putBoolean("compose_active", composeActive).apply()
+            .putBoolean("compose_active", composeActive)
+            .putLong("compose_active_at", if (composeActive) System.currentTimeMillis() else 0L)
+            .apply()
         if (!composeActive && lastComposeActive) {
             analysisGeneration++; analysisJob?.cancel(); idleGeneration++; idleJob?.cancel()
             mainHandler.removeCallbacks(idleCheck)
