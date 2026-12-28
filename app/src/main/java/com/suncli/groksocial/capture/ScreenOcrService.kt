@@ -24,6 +24,9 @@ import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.chinese.ChineseTextRecognizerOptions
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 
 /** User-consented screen OCR. Android displays its own screen-capture indicator. */
 class ScreenOcrService : Service() {
@@ -33,6 +36,7 @@ class ScreenOcrService : Service() {
     private var worker: HandlerThread? = null
     private var handler: Handler? = null
     private val processing = AtomicBoolean(false)
+    private var lastOcrAt = 0L
     private val recognizer by lazy {
         TextRecognition.getClient(ChineseTextRecognizerOptions.Builder().build())
     }
@@ -71,7 +75,8 @@ class ScreenOcrService : Service() {
         imageReader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2)
         imageReader!!.setOnImageAvailableListener({ reader ->
             val image = reader.acquireLatestImage() ?: return@setOnImageAvailableListener
-            if (!processing.compareAndSet(false, true)) { image.close(); return@setOnImageAvailableListener }
+            if (System.currentTimeMillis() - lastOcrAt < 1800L || !processing.compareAndSet(false, true)) { image.close(); return@setOnImageAvailableListener }
+            lastOcrAt = System.currentTimeMillis()
             try {
                 val plane = image.planes[0]
                 val pixelStride = plane.pixelStride
@@ -96,7 +101,7 @@ class ScreenOcrService : Service() {
                                 "[屏幕 OCR] $text"
                             ).filter { it.isNotBlank() }.joinToString("\n")
                             prefs.edit().putString("latest_text", combined.takeLast(5000)).apply()
-                            kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+                            CoroutineScope(Dispatchers.IO).launch {
                                 runCatching {
                                     com.suncli.groksocial.ai.LocalAiEngine.analyze(this@ScreenOcrService, combined.takeLast(1800))
                                 }.onSuccess { analysis ->
