@@ -113,15 +113,17 @@ class OverlayService : Service() {
         }
         body!!.addView(hint)
         val scroll = ScrollView(this).apply { isFillViewport = false }
+        val scrollContent = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         content = TextView(this).apply {
             text = "等待识别聊天消息…"
             textSize = 12f; setTextColor(0xFFFFFFFF.toInt())
             setLineSpacing(dp(2).toFloat(), 1.02f)
             setPadding(dp(4), dp(2), dp(4), dp(5))
         }
-        scroll.addView(content)
+        scrollContent.addView(content)
         suggestions = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        scroll.addView(suggestions)
+        scrollContent.addView(suggestions)
+        scroll.addView(scrollContent)
         body!!.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
         val resizeRow = LinearLayout(this).apply { gravity = Gravity.END }
         val resize = TextView(this).apply {
