@@ -14,6 +14,13 @@ object DeepSeekClient {
         val prefs = context.getSharedPreferences("local_screen_context", Context.MODE_PRIVATE)
         if (!prefs.getBoolean("deepseek_enabled", false)) return@withContext LocalAiEngine.analyze(context, text)
         val key = DeepSeekSettings.read(context) ?: return@withContext "云端分析已开启，但没有可用的 API Key；请先在设置中保存密钥。"
+        val now = System.currentTimeMillis()
+        val lastRequest = prefs.getLong("deepseek_last_request_at", 0L)
+        if (now - lastRequest < 8000L) {
+            return@withContext "云端请求保护：为避免频繁调用和产生额外费用，本次暂显示本机建议。\\n" +
+                LocalAiEngine.analyze(context, text)
+        }
+        prefs.edit().putLong("deepseek_last_request_at", now).apply()
         val connection = (URL("https://api.deepseek.com/chat/completions").openConnection() as HttpURLConnection)
         try {
             connection.requestMethod = "POST"
