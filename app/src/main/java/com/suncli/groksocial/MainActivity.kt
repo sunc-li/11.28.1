@@ -38,7 +38,8 @@ import androidx.compose.ui.unit.dp
 import com.suncli.groksocial.accessibility.ScreenReaderService
 import com.suncli.groksocial.ai.LocalAiEngine
 import com.suncli.groksocial.overlay.OverlayService
-import kotlinx.coroutines.launch\nimport kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -68,7 +69,12 @@ private fun GrokSocialApp() {
         screenText = prefs.getString("latest_text", "").orEmpty()
     }
 
-    LaunchedEffect(Unit) {\n        while (true) {\n            refreshLocalData()\n            delay(1200)\n        }\n    }
+    LaunchedEffect(Unit) {
+        while (true) {
+            refreshLocalData()
+            delay(1200)
+        }
+    }
 
     MaterialTheme(colorScheme = darkColorScheme()) {
         Scaffold { padding ->
