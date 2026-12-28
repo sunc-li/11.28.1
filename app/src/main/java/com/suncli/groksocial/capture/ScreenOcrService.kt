@@ -38,6 +38,8 @@ class ScreenOcrService : Service() {
     private var handler: Handler? = null
     private val processing = AtomicBoolean(false)
     private var lastOcrAt = 0L
+    private var lastOcrSnapshot = ""
+    private var lastOcrAnalysisAt = 0L
     private val recognizer by lazy {
         TextRecognition.getClient(ChineseTextRecognizerOptions.Builder().build())
     }
@@ -92,22 +94,49 @@ class ScreenOcrService : Service() {
                 image.close()
                 recognizer.process(InputImage.fromBitmap(bitmap, 0))
                     .addOnSuccessListener { result ->
-                        val text = result.text.trim()
-                        if (text.isNotBlank()) {
+                        val screenWidth = resources.displayMetrics.widthPixels
+                        val directionalLines = result.textBlocks.flatMap { block ->
+                            block.lines.mapNotNull { line ->
+                                val value = line.text.trim()
+                                val bounds = line.boundingBox
+                                if (value.length < 2 || bounds == null ||
+                                    value.contains("军师") || value == "复制" || value == "填入" ||
+                                    value.contains("开启截图识别") || value.contains("关闭截图识别")) {
+                                    null
+                                } else {
+                                    val side = when {
+                                        bounds.centerX() < screenWidth * 0.46f -> "对方"
+                                        bounds.centerX() > screenWidth * 0.54f -> "我"
+                                        else -> "消息方向不明"
+                                    }
+                                    "$side：$value"
+                                }
+                            }
+                        }
+                        val text = directionalLines.distinct().joinToString("\n")
+                        if (text.isNotBlank() && text != lastOcrSnapshot) {
+                            lastOcrSnapshot = text
                             val prefs = getSharedPreferences("local_screen_context", MODE_PRIVATE)
                             prefs.edit().putString("latest_ocr_text", text)
-                                .putLong("ocr_at", System.currentTimeMillis()).apply()
-                            // OCR supplements the existing accessibility context; do not overwrite it.
+                                .putLong("ocr_at", System.currentTimeMillis())
+                                .putString("suggestion_mode", "reply").apply()
+                            // OCR supplements accessibility text; only changed OCR snapshots trigger analysis.
                             val combined = listOf(
-                                prefs.getString("latest_text", "").orEmpty(),
-                                prefs.getString("latest_audio_text", "").orEmpty(),
-                                "[屏幕 OCR] $text"
+                                "[当前聊天窗口文字]", prefs.getString("latest_text", "").orEmpty(),
+                                "[屏幕 OCR，按左右位置标注]", text,
+                                prefs.getString("latest_audio_text", "").orEmpty()
                             ).filter { it.isNotBlank() }.joinToString("\n")
-                            CoroutineScope(Dispatchers.IO).launch {
-                                runCatching {
-                                    DeepSeekClient.analyze(this@ScreenOcrService, combined.takeLast(1800))
-                                }.onSuccess { analysis ->
-                                    prefs.edit().putString("latest_analysis", analysis).apply()
+                            val now = System.currentTimeMillis()
+                            if (now - lastOcrAnalysisAt >= 2_000L) {
+                                lastOcrAnalysisAt = now
+                                CoroutineScope(Dispatchers.IO).launch {
+                                    runCatching {
+                                        DeepSeekClient.analyze(this@ScreenOcrService, combined.takeLast(9000), "reply")
+                                    }.onSuccess { analysis ->
+                                        prefs.edit().putString("latest_analysis", analysis)
+                                            .putString("suggestion_mode", "reply")
+                                            .putLong("analysis_at", System.currentTimeMillis()).apply()
+                                    }
                                 }
                             }
                         }
