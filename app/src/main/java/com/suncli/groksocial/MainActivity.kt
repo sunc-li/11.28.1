@@ -60,7 +60,7 @@ private fun GrokSocialApp() {
     var modelReady by remember { mutableStateOf(LocalAiEngine.isModelReady(context)) }
     var downloading by remember { mutableStateOf(false) }
     var progress by remember { mutableFloatStateOf(0f) }
-    var status by remember { mutableStateOf("离线基础分析已就绪，无需下载大模型") }
+    var status by remember { mutableStateOf("本机规则分析已就绪（非大模型）") }
     var analysis by remember { mutableStateOf("") }
     var screenText by remember { mutableStateOf("") }
     var captureState by remember { mutableStateOf("尚未检测") }
@@ -91,8 +91,8 @@ private fun GrokSocialApp() {
                 Text("悬浮式实时聊天分析助手", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Card(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("离线聊天分析", style = MaterialTheme.typography.titleLarge)
-                        Text("首次使用无需接入大模型、注册账号或填写 API Key。基础分析完全离线运行，不上传聊天内容。")
+                        Text("本机规则分析（非大模型）", style = MaterialTheme.typography.titleLarge)
+                        Text("当前版本使用本机关键词规则给出基础提示，不是大语言模型；语音转写、字幕 OCR 和云端大模型尚未接入。")
                         if (downloading) {
                             LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
                             Text("模型下载中：${(progress * 100).toInt()}%")
@@ -138,7 +138,7 @@ private fun GrokSocialApp() {
                         Button(
                             onClick = {
                                 when {
-                                    !modelReady -> status = "离线分析引擎尚未就绪"
+                                    !modelReady -> status = "本机规则分析尚未就绪"
                                     !Settings.canDrawOverlays(context) -> status = "请先允许显示在其他应用上层"
                                     !isScreenReaderEnabled(context) -> {
                                         status = "请先在无障碍设置中启用 Grok Social 屏幕文字辅助"
