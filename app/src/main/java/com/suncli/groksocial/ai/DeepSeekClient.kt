@@ -96,7 +96,7 @@ object DeepSeekClient {
                     429 -> "请求过于频繁：请稍后重试。"
                     else -> "请根据服务端错误说明检查请求、网络和账户状态。"
                 }
-                "DeepSeek 请求失败（HTTP $code）\\n原因：$message\\n错误类型：${type.ifBlank { "未提供" }}\\n错误码：${errorCode.ifBlank { "未提供" }}\\n处理建议：$diagnosis\\n请求编号：${requestId ?: "服务端未提供"}"
+                "DeepSeek 请求失败（HTTP $code）\n原因：$message\n错误类型：${type.ifBlank { "未提供" }}\n错误码：${errorCode.ifBlank { "未提供" }}\n处理建议：$diagnosis\n请求编号：${requestId ?: "服务端未提供"}"
             } else {
                 JSONObject(response).optJSONArray("choices")?.optJSONObject(0)
                     ?.optJSONObject("message")?.optString("content")
