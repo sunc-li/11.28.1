@@ -13,7 +13,13 @@ object RelationshipJournal {
         val latestProgress: String, val userGoal: String, val concerns: String
     )
     private const val PREFS = "relationship_journal"
-    private fun key(contact: String) = "contact_" + contact.trim().lowercase().hashCode()
+    private fun key(contact: String): String {
+        val encoded = android.util.Base64.encodeToString(
+            contact.trim().lowercase().toByteArray(Charsets.UTF_8),
+            android.util.Base64.NO_WRAP or android.util.Base64.URL_SAFE or android.util.Base64.NO_PADDING
+        )
+        return "contact_" + encoded
+    }
     private fun messagesKey(contact: String) = key(contact) + "_messages"
     private fun profileKey(contact: String) = key(contact) + "_profile"
     private fun pendingKey(contact: String) = key(contact) + "_pending"
@@ -68,6 +74,7 @@ object RelationshipJournal {
         if (text.isBlank() || contact.isBlank()) return "请先选择联系人，再告诉我你们的经历或最近进展。"
         addMessage(context, contact, "user", text)
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        prefs.edit().putBoolean(key(contact) + "_confirmed", false).apply()
         val pending = prefs.getString(pendingKey(contact), "").orEmpty()
         val p = profile(context, contact)
         val j = JSONObject()
@@ -113,6 +120,8 @@ object RelationshipJournal {
 
     fun summary(context: Context, contact: String): String {
         val p = profile(context, contact)
+        val verified = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getBoolean(key(contact) + "_confirmed", false)
         return listOf(
             "联系人：" + contact,
             "认识方式：" + p.meetingContext.ifBlank { "待补充" },
@@ -123,7 +132,13 @@ object RelationshipJournal {
             "最近进展：" + p.latestProgress.ifBlank { "待补充" },
             "我的目标：" + p.userGoal.ifBlank { "待补充" },
             "顾虑与边界：" + p.concerns.ifBlank { "待补充" },
+            "档案核对状态：" + if (verified) "你已确认当前资料" else "待你核对",
             "以上为你主动提供的资料；未核实信息不会当作事实。"
         ).joinToString("\n")
+    }
+
+    fun confirm(context: Context, contact: String) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putBoolean(key(contact) + "_confirmed", true).apply()
     }
 }
