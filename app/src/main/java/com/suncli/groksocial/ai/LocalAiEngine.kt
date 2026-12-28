@@ -74,7 +74,8 @@ object LocalAiEngine {
                 check(partial.length() > 300L * 1024L * 1024L) {
                     "模型文件不完整，请检查网络后重试"
                 }
-                target.delete()\n                check(partial.renameTo(target)) { "无法保存本地模型文件" }
+                target.delete()
+                check(partial.renameTo(target)) { "无法保存本地模型文件" }
                 context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
                     .edit().putLong("downloaded", target.length()).putBoolean("ready", true).apply()
                 onProgress(target.length(), target.length())
@@ -106,13 +107,9 @@ object LocalAiEngine {
             samplerConfig = SamplerConfig(temperature = 0.45, topK = 20, topP = 0.85),
         )
         activeEngine.createConversation(config).use { conversation ->
-            val answer = StringBuilder()
-            conversation.sendMessageStream(
+            conversation.sendMessage(
                 "请分析以下最近聊天内容，先简要说明语气和关注点，再给出推荐回复：\n\n$chatContext"
-            ).collect { message ->
-                if (message.finishReason == null) answer.append(message.text)
-            }
-            answer.toString().trim().ifBlank { "暂时无法生成建议，请稍后再试。" }
+            ).text.trim().ifBlank { "暂时无法生成建议，请稍后再试。" }
         }
     }
 
