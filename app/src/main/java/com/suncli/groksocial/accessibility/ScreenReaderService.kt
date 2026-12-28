@@ -142,6 +142,9 @@ class ScreenReaderService : AccessibilityService() {
                 .putString("idle_openers", "")
                 .putString("image_openers", "")
                 .putString("contact_display_name", "")
+                .putString("last_incoming_message", "")
+                .putLong("last_incoming_at", 0L)
+                .putString("idle_shown_for", "")
                 .putString("source_package", sourcePackage)
                 .putString("suggestion_mode", "reply")
                 .putString("capture_state", "已切换聊天应用，正在读取当前窗口").apply()
@@ -201,7 +204,7 @@ class ScreenReaderService : AccessibilityService() {
             // Opening the compose box/keyboard must refresh advice even if messages did not change.
             prefs.edit().putString("suggestion_mode", "reply")
                 .putString("idle_openers", "").apply()
-            scheduleAnalysis(snapshot, prefs, force = true)
+            scheduleAnalysis(snapshot, prefs)
         } else if (snapshot.isBlank()) {
             prefs.edit().putString("capture_state",
                 "无障碍服务运行中，但此页面未向系统开放可读取聊天文字；可尝试开启截图识别").apply()
@@ -211,14 +214,13 @@ class ScreenReaderService : AccessibilityService() {
 
     private fun scheduleAnalysis(
         snapshot: String,
-        prefs: android.content.SharedPreferences,
-        force: Boolean = false
+        prefs: android.content.SharedPreferences
     ) {
         if (snapshot.isBlank()) return
         analysisJob?.cancel()
         analysisJob = serviceScope.launch {
             delay(450L)
-            prefs.edit().putString("latest_analysis", "正在分析对方最新消息并整理回复…")
+            prefs.edit().putString("latest_analysis", "")
                 .putString("suggestion_mode", "reply").apply()
             sendBroadcast(Intent(ACTION_ANALYSIS_UPDATED).setPackage(packageName))
             RelationshipProfile.recordInteractionEvidence(this@ScreenReaderService, snapshot)
