@@ -35,6 +35,7 @@ class OverlayService : Service() {
     private var suggestions: LinearLayout? = null
     private var params: WindowManager.LayoutParams? = null
     private var collapsed = false
+    private var expandedHeight = 0
     private val handler = Handler(Looper.getMainLooper())
     private var lastRenderedSuggestions = ""
 
@@ -51,7 +52,11 @@ class OverlayService : Service() {
                 else -> "等待识别聊天消息…\n请保持无障碍服务已开启。"
             }
             content?.text = text.take(2200)
-            val suggestionText = listOf(idle, imageHints).filter { it.isNotBlank() }.joinToString("\n")
+            val replyLines = analysis.lines().filter {
+                it.trim().startsWith("自然：") || it.trim().startsWith("温和：") || it.trim().startsWith("轻松：")
+            }.map { it.substringAfter("：").trim() }
+            val suggestionText = (replyLines + idle.lines() + imageHints.lines())
+                .filter { it.isNotBlank() }.distinct().joinToString("\n")
             if (suggestionText != lastRenderedSuggestions) {
                 lastRenderedSuggestions = suggestionText
                 renderSuggestions(suggestionText, inputFocused)
@@ -136,6 +141,7 @@ class OverlayService : Service() {
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY else WindowManager.LayoutParams.TYPE_PHONE
         val initialWidth = (screenWidth * 0.86f).toInt().coerceAtMost(screenWidth - dp(16))
         val initialHeight = dp(250).coerceAtMost((screenHeight * 0.42f).toInt())
+        expandedHeight = initialHeight
         val lp = WindowManager.LayoutParams(
             initialWidth, initialHeight, type,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
@@ -207,8 +213,12 @@ class OverlayService : Service() {
         body?.visibility = if (value) View.GONE else View.VISIBLE
         panel?.let { view ->
             params?.let { lp ->
-                lp.height = if (value) (48 * resources.displayMetrics.density).toInt()
-                    else (250 * resources.displayMetrics.density).toInt()
+                if (value) {
+                    expandedHeight = lp.height
+                    lp.height = (48 * resources.displayMetrics.density).toInt()
+                } else {
+                    lp.height = expandedHeight.coerceAtLeast((112 * resources.displayMetrics.density).toInt())
+                }
                 runCatching { windowManager?.updateViewLayout(view, lp) }
             }
         }
@@ -259,7 +269,12 @@ class OverlayService : Service() {
     }
 
     private fun updateFillLabels(inputFocused: Boolean) {
-        // The action remains available even if the target app does not expose editable fields.
+        val container = suggestions ?: return
+        for (i in 1 until container.childCount) {
+            val row = container.getChildAt(i) as? LinearLayout ?: continue
+            val fill = row.getChildAt(2) as? Button ?: continue
+            fill.text = if (inputFocused) "填入" else "复制后粘贴"
+        }
     }
 
     private fun copyText(value: String) {
