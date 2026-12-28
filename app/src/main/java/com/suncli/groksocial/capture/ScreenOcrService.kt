@@ -45,9 +45,10 @@ class ScreenOcrService : Service() {
         if (intent == null) { stopSelf(); return START_NOT_STICKY }
         startForegroundCompat()
         val code = intent.getIntExtra(EXTRA_RESULT_CODE, 0)
-        val data = if (Build.VERSION.SDK_INT >= 33)
+        @Suppress("DEPRECATION")
+        val data: Intent? = if (Build.VERSION.SDK_INT >= 33)
             intent.getParcelableExtra(EXTRA_RESULT_DATA, Intent::class.java)
-        else @Suppress("DEPRECATION") intent.getParcelableExtra(EXTRA_RESULT_DATA) as? Intent
+        else intent.getParcelableExtra(EXTRA_RESULT_DATA)
         if (data == null) { stopSelf(); return START_NOT_STICKY }
         try {
             val manager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
