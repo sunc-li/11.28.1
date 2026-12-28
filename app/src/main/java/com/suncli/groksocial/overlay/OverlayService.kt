@@ -58,7 +58,7 @@ class OverlayService : Service() {
             orientation = LinearLayout.VERTICAL
             setPadding((14 * density).toInt(), (10 * density).toInt(), (14 * density).toInt(), (12 * density).toInt())
             background = GradientDrawable().apply {
-                setColor(0xB8202028.toInt()) // translucent, chat remains visible underneath
+                setColor(0x66303038.toInt()) // about 60% transparent
                 cornerRadius = 18 * density
                 setStroke((1 * density).toInt(), 0x66FFFFFF)
             }
@@ -87,7 +87,7 @@ class OverlayService : Service() {
         root.addView(header)
 
         val hint = TextView(this).apply {
-            text = "拖动标题栏可移动面板 · 点击 × 关闭"
+            text = "拖动标题栏移动 · 点击 × 关闭"
             textSize = 11f
             setTextColor(0xCCFFFFFF.toInt())
             setPadding(0, 0, 0, (6 * density).toInt())
@@ -157,8 +157,10 @@ class OverlayService : Service() {
         panel = root
         try {
             windowManager?.addView(root, windowParams)
-        } catch (_: Exception) {
+            getSharedPreferences("local_screen_context", MODE_PRIVATE).edit().putString("overlay_state", "running").apply()
+        } catch (error: Exception) {
             panel = null
+            getSharedPreferences("local_screen_context", MODE_PRIVATE).edit().putString("overlay_state", "error: ${error.javaClass.simpleName}: ${error.message}").apply()
             stopSelf()
             return
         }
