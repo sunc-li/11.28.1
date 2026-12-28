@@ -141,6 +141,12 @@ private fun GrokSocialApp() {
                                 Text("仅本机保存的屏幕文字", style = MaterialTheme.typography.titleSmall)
                                 Text(screenText ?: "尚无内容。请先在 Android 系统无障碍设置中主动启用服务。")
                                 TextButton(onClick = {
+                                    if (!screenText.isNullOrBlank()) {
+                                        input = listOf(input, "以下是我选择提供的当前屏幕文字：", screenText)
+                                            .filter { it.isNotBlank() }.joinToString("\\n")
+                                    }
+                                }, enabled = !screenText.isNullOrBlank()) { Text("将屏幕文字加入输入框") }
+                                TextButton(onClick = {
                                     screenPrefs.edit().clear().apply()
                                     showContext = false
                                 }) { Text("清除屏幕文字") }
