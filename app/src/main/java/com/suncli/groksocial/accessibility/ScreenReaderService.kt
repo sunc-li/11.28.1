@@ -68,6 +68,7 @@ class ScreenReaderService : AccessibilityService() {
             .filter { it.length in 2..500 && !looksSensitive(it) }
             .distinct().take(100)
         val snapshot = safeLines.joinToString("\n")
+        updateImageOpeners(snapshot.ifBlank { lastSnapshot }, uiState.imageDescriptions, prefs)
         val screenChanged = snapshot.isNotBlank() && snapshot != lastSnapshot
         if (screenChanged) {
             lastSnapshot = snapshot
@@ -77,11 +78,9 @@ class ScreenReaderService : AccessibilityService() {
                 .putLong("captured_at", System.currentTimeMillis()).apply()
             sendBroadcast(Intent(ACTION_SCREEN_TEXT_UPDATED).setPackage(packageName))
             scheduleIdleCheck()
-            updateImageOpeners(snapshot, uiState.imageDescriptions, prefs)
             scheduleAnalysis(snapshot, prefs)
         } else if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
             scheduleIdleCheck()
-            updateImageOpeners(snapshot.ifBlank { lastSnapshot }, uiState.imageDescriptions, prefs)
         } else if (snapshot.isBlank()) {
             prefs.edit().putString("capture_state", "无障碍服务运行中，但当前页面没有开放可读取文字").apply()
         }
