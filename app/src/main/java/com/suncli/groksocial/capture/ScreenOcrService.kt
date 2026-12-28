@@ -137,15 +137,20 @@ class ScreenOcrService : Service() {
                                 prefs.getString("latest_audio_text", "").orEmpty()
                             ).filter { it.isNotBlank() }.joinToString("\n")
                             val now = System.currentTimeMillis()
-                            if (now - lastOcrAnalysisAt >= 2_000L) {
+                            // OCR is a local supplement while browsing. Cloud analysis is only allowed
+                            // when the user has focused the chat composer and the keyboard is visible.
+                            if (prefs.getBoolean("compose_active", false) && now - lastOcrAnalysisAt >= 8_000L) {
                                 lastOcrAnalysisAt = now
                                 CoroutineScope(Dispatchers.IO).launch {
+                                    if (!prefs.getBoolean("compose_active", false)) return@launch
                                     runCatching {
                                         DeepSeekClient.analyze(this@ScreenOcrService, combined.takeLast(9000), "reply")
                                     }.onSuccess { analysis ->
-                                        prefs.edit().putString("latest_analysis", analysis)
-                                            .putString("suggestion_mode", "reply")
-                                            .putLong("analysis_at", System.currentTimeMillis()).apply()
+                                        if (prefs.getBoolean("compose_active", false)) {
+                                            prefs.edit().putString("latest_analysis", analysis)
+                                                .putString("suggestion_mode", "reply")
+                                                .putLong("analysis_at", System.currentTimeMillis()).apply()
+                                        }
                                     }
                                 }
                             }
