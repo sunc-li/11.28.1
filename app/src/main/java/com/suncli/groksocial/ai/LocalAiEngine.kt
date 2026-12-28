@@ -100,7 +100,7 @@ object LocalAiEngine {
             appendLine("亲近度参考：${relationship.warmthScore}/100（你手动设定的主观参考，不是对方好感概率）")
             appendLine("建议：$relationshipStageHint")
             val recentEvidence = context.getSharedPreferences("relationship_profile", Context.MODE_PRIVATE)
-                .getString("latest_relationship_evidence", "").orEmpty()
+                .getString("contact_" + relationship.contactName.trim().lowercase().hashCode().toString() + "_evidence_latest", "").orEmpty()
             if (recentEvidence.isNotBlank()) appendLine("近期互动线索：$recentEvidence")
             if (relationship.contactNotes.isNotBlank()) appendLine("联系人资料备注：${relationship.contactNotes.take(220)}")
             appendLine()
