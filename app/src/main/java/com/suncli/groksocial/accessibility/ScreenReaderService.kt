@@ -24,7 +24,8 @@ class ScreenReaderService : AccessibilityService() {
         if (event.eventType != AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED &&
             event.eventType != AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED &&
             event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
-        val sourcePackage = event.packageName?.toString().orEmpty()\n        if (sourcePackage !in SUPPORTED_CHAT_PACKAGES) return
+        val sourcePackage = event.packageName?.toString().orEmpty()
+        if (sourcePackage !in SUPPORTED_CHAT_PACKAGES) return
 
         val collected = mutableListOf<String>()
         collectText(rootInActiveWindow, collected, 0)
@@ -92,7 +93,14 @@ class ScreenReaderService : AccessibilityService() {
     }
 
     companion object {
-        private val SUPPORTED_CHAT_PACKAGES = setOf(\n            "com.tencent.mm", "com.whatsapp", "org.telegram.messenger",\n            "jp.naver.line.android", "com.facebook.orca", "com.instagram.android",\n            "com.discord", "org.thoughtcrime.securesms",\n            "com.google.android.apps.messaging", "com.kakao.talk"\n        )\n        const val ACTION_SCREEN_TEXT_UPDATED = "com.suncli.groksocial.SCREEN_TEXT_UPDATED"
+        private val SUPPORTED_CHAT_PACKAGES = setOf(
+            "com.tencent.mm", "com.whatsapp", "org.telegram.messenger",
+            "jp.naver.line.android", "com.facebook.orca", "com.instagram.android",
+            "com.discord", "org.thoughtcrime.securesms",
+            "com.google.android.apps.messaging", "com.kakao.talk",
+            "com.twitter.android", "com.zhiliaoapp.musically", "com.snapchat.android"
+        )
+        const val ACTION_SCREEN_TEXT_UPDATED = "com.suncli.groksocial.SCREEN_TEXT_UPDATED"
         const val ACTION_ANALYSIS_UPDATED = "com.suncli.groksocial.ANALYSIS_UPDATED"
     }
 }
