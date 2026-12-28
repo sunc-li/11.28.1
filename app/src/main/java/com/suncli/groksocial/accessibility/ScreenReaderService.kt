@@ -29,6 +29,7 @@ class ScreenReaderService : AccessibilityService() {
     private var idleGeneration = 0
     private val idleCheck = Runnable {
         val prefs = getSharedPreferences("local_screen_context", MODE_PRIVATE)
+        if (!prefs.getBoolean("manual_screen_recognition", false)) return@Runnable
         val root = rootInActiveWindow
         val state = inspectUi(root)
         prefs.edit().putBoolean("input_focused", state.inputFocused).apply()
