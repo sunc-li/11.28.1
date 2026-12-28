@@ -13,7 +13,10 @@ object DeepSeekClient {
     suspend fun analyze(context: Context, text: String, mode: String = "reply"): String = withContext(Dispatchers.IO) {
         val prefs = context.getSharedPreferences("local_screen_context", Context.MODE_PRIVATE)
         // Hard safety gate: browsing, screen polling and idle timers must never spend API tokens.
-        if (!prefs.getBoolean("compose_active", false) || mode == "idle") {
+        val composeActiveAt = prefs.getLong("compose_active_at", 0L)
+        val composeAuthorizationFresh = prefs.getBoolean("compose_active", false) &&
+            composeActiveAt > 0L && System.currentTimeMillis() - composeActiveAt <= 5_000L
+        if (!composeAuthorizationFresh || mode == "idle") {
             return@withContext if (mode == "idle") LocalAiEngine.suggestIdle(context, text)
             else LocalAiEngine.analyze(context, text)
         }
