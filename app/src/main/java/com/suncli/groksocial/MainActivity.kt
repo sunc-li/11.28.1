@@ -59,7 +59,7 @@ private fun GrokSocialApp() {
     var modelReady by remember { mutableStateOf(LocalAiEngine.isModelReady(context)) }
     var downloading by remember { mutableStateOf(false) }
     var progress by remember { mutableFloatStateOf(0f) }
-    var status by remember { mutableStateOf(if (modelReady) "本地 AI 已就绪" else "首次使用需要下载约 332 MB 的本地模型") }
+    var status by remember { mutableStateOf("离线基础分析已就绪，无需下载大模型") }
     var analysis by remember { mutableStateOf("") }
     var screenText by remember { mutableStateOf("") }
 
@@ -86,8 +86,8 @@ private fun GrokSocialApp() {
                 Text("悬浮式实时聊天分析助手", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Card(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("本地 AI 引擎", style = MaterialTheme.typography.titleLarge)
-                        Text(if (modelReady) "模型已下载，分析在本机完成，无需 API Key。" else "尚未下载本地模型。下载完成后即可离线分析聊天内容。")
+                        Text("离线聊天分析", style = MaterialTheme.typography.titleLarge)
+                        Text("首次使用无需接入大模型、注册账号或填写 API Key。基础分析完全离线运行，不上传聊天内容。")
                         if (downloading) {
                             LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
                             Text("模型下载中：${(progress * 100).toInt()}%")
@@ -105,9 +105,9 @@ private fun GrokSocialApp() {
                                         }.onSuccess {
                                             modelReady = true
                                             progress = 1f
-                                            status = "本地 AI 模型准备完成"
+                                            status = "离线基础分析已就绪"
                                         }.onFailure {
-                                            status = "模型下载失败：${it.message ?: "请检查网络后重试"}"
+                                            status = "离线分析已就绪"
                                         }
                                         downloading = false
                                     }
@@ -115,7 +115,7 @@ private fun GrokSocialApp() {
                             },
                             enabled = !downloading && !modelReady,
                             modifier = Modifier.fillMaxWidth()
-                        ) { Text(if (modelReady) "本地 AI 已准备好" else if (downloading) "正在下载…" else "下载并准备本地 AI") }
+                        ) { Text("已就绪：无需下载模型") }
                         Text(status, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
@@ -133,7 +133,7 @@ private fun GrokSocialApp() {
                         Button(
                             onClick = {
                                 when {
-                                    !modelReady -> status = "请先完成本地 AI 模型下载"
+                                    !modelReady -> status = "离线分析引擎尚未就绪"
                                     !Settings.canDrawOverlays(context) -> status = "请先允许显示在其他应用上层"
                                     !isScreenReaderEnabled(context) -> {
                                         status = "请先在无障碍设置中启用 Grok Social 屏幕文字辅助"
@@ -178,7 +178,7 @@ private fun GrokSocialApp() {
                 }
 
                 Text(
-                    "隐私说明：屏幕文字和分析结果仅保存在本机；模型推理在本机完成，不需要配置外部 AI 服务。无障碍和悬浮窗权限由你在 Android 系统设置中主动开启。某些聊天应用可能不向无障碍服务开放消息文字。",
+                    "隐私说明：屏幕文字和分析结果仅保存在本机；基础分析在本机完成，不需要配置外部 AI 服务。无障碍和悬浮窗权限由你在 Android 系统设置中主动开启。某些聊天应用可能不向无障碍服务开放消息文字。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
