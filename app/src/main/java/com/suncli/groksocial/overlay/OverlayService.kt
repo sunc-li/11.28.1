@@ -11,6 +11,7 @@ import android.provider.Settings
 import android.view.Gravity
 import android.view.WindowManager
 import android.widget.TextView
+import com.suncli.groksocial.MainActivity
 
 /** Persistent floating analysis card. Its content is updated from local accessibility analysis. */
 class OverlayService : Service() {
@@ -46,7 +47,7 @@ class OverlayService : Service() {
             setPadding(18, 14, 18, 14)
             contentDescription = "Grok Social 实时聊天分析，点击查看详情"
             setOnClickListener {
-                val launch = Intent(this@OverlayService, Class.forName("com.suncli.groksocial.MainActivity"))
+                val launch = Intent(this@OverlayService, MainActivity::class.java)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
                 startActivity(launch)
             }
