@@ -28,6 +28,12 @@ class OverlayService : Service() {
             setBackgroundColor(0xFF6750A4.toInt())
             gravity = Gravity.CENTER
             setPadding(24, 16, 24, 16)
+            contentDescription = "打开 Grok Social"
+            setOnClickListener {
+                val launch = packageManager.getLaunchIntentForPackage(packageName)
+                launch?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                if (launch != null) startActivity(launch)
+            }
         }
         val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
