@@ -154,7 +154,7 @@ private fun GrokSocialApp() {
                                 TextButton(onClick = {
                                     if (!screenText.isNullOrBlank()) {
                                         input = listOf(input, "以下是我选择提供的当前屏幕文字：", screenText)
-                                            .filter { it.isNotBlank() }.joinToString("\\n")
+                                            .filter { it.isNotBlank() }.joinToString("\n")
                                     }
                                 }, enabled = !screenText.isNullOrBlank()) { Text("将屏幕文字加入输入框") }
                                 TextButton(onClick = {
@@ -244,7 +244,7 @@ private fun GrokSocialApp() {
                                         val prior = messages.toList()
                                         val photoToSend = selectedPhotoUri
                                         selectedPhotoUri = null
-                                        messages = prior + ChatMessage("user", value + if (photoToSend != null) "\\n[附带照片]" else "", System.currentTimeMillis())
+                                        messages = prior + ChatMessage("user", value + if (photoToSend != null) "\n[附带照片]" else "", System.currentTimeMillis())
                                         saveMessages(prefs, messages)
                                         input = ""
                                         isLoading = true
