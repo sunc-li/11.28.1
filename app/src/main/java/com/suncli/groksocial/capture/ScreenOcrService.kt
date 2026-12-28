@@ -122,7 +122,6 @@ class ScreenOcrService : Service() {
                                     "$side：$value"
                                 }
                             }
-                        }
                         val text = directionalLines.distinct().joinToString("\n")
                         if (text.isNotBlank() && text != lastOcrSnapshot) {
                             lastOcrSnapshot = text
