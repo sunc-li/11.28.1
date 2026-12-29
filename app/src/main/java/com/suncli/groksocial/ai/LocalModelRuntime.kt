@@ -9,6 +9,7 @@ import com.google.ai.edge.litertlm.Engine
 import com.google.ai.edge.litertlm.EngineConfig
 import java.io.File
 import java.util.concurrent.Executors
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -123,7 +124,7 @@ object LocalModelRuntime {
                     mutableState.value = Snapshot(
                         Status.READY, loadedPath, loadedBackend, "本地大模型已就绪"
                     )
-                } catch (error: Throwable) {
+                } catch (error: Exception) {
                     // If initialization itself failed, candidate was never assigned.
                     // If conversation creation failed, release the initialized engine.
                     releaseInternal()
@@ -161,7 +162,13 @@ object LocalModelRuntime {
                         message = "本地大模型已就绪"
                     )
                     output.toString()
-                } catch (error: Throwable) {
+                } catch (cancelled: CancellationException) {
+                    mutableState.value = mutableState.value.copy(
+                        status = Status.READY,
+                        message = "本地模型生成已取消"
+                    )
+                    throw cancelled
+                } catch (error: Exception) {
                     mutableState.value = mutableState.value.copy(
                         status = Status.ERROR,
                         message = "本地模型生成失败：${error.message ?: error.javaClass.simpleName}"
