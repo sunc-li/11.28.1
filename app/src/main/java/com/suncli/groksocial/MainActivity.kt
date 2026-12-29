@@ -117,22 +117,30 @@ private fun GrokSocialApp(requestScreenCapture: Boolean = false) {
                         "请选择 .litertlm 格式的模型文件"
                     }
                     val destination = File(context.filesDir, "models/user-model.litertlm")
-                    modelImportStatus = "正在复制模型到应用私有目录；大模型文件较大，请保持应用运行…"
+                    val temporary = File(context.filesDir, "models/user-model.litertlm.importing")
+                    modelImportStatus = "正在准备导入；大模型文件较大，请保持应用运行…"
+                    LocalModelRuntime.unload()
                     withContext(Dispatchers.IO) {
                         destination.parentFile?.mkdirs()
+                        temporary.delete()
                         val input = requireNotNull(context.contentResolver.openInputStream(uri)) {
                             "无法读取所选文件"
                         }
                         input.use { source ->
-                            destination.outputStream().buffered().use { target ->
+                            temporary.outputStream().buffered().use { target ->
                                 source.copyTo(target, 1024 * 1024)
                             }
                         }
-                        require(destination.isFile && destination.length() > 0L) { "模型文件复制后为空" }
+                        require(temporary.isFile && temporary.length() > 0L) { "模型文件复制后为空" }
+                        if (destination.exists()) require(destination.delete()) { "无法替换旧模型文件" }
+                        require(temporary.renameTo(destination)) { "无法完成模型文件安装" }
                     }
                     LocalModelRuntime.load(context, destination, useGpu = false)
                     modelImportStatus = LocalModelRuntime.state.value.message
                 } catch (error: Exception) {
+                    withContext(Dispatchers.IO) {
+                        File(context.filesDir, "models/user-model.litertlm.importing").delete()
+                    }
                     modelImportStatus = "模型导入失败：${error.message ?: "未知错误"}"
                 }
             }
