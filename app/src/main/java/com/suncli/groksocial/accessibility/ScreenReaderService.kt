@@ -445,6 +445,12 @@ class ScreenReaderService : AccessibilityService() {
                             ancestorDepth++
                         }
                         val semanticPath = hintParts.joinToString(" ")
+                        // Contact title is collected separately from message candidates.
+                        if (bounds.top >= 0 && bounds.top < height * 0.17f &&
+                            bounds.width() < width * 0.85f && value.length in 2..32 && !value.contains("\n")) {
+                            val titleAttribution = MessageAttribution.classify(bounds.left, bounds.right, width, semanticPath)
+                            headerCandidates.add(ChatLine(value, bounds.left, bounds.top, bounds.right, bounds.bottom, titleAttribution))
+                        }
                         val decision = ChatBubbleClassifier.classify(
                             ChatBubbleClassifier.Candidate(
                                 text = value, top = bounds.top, bottom = bounds.bottom,
@@ -460,8 +466,7 @@ class ScreenReaderService : AccessibilityService() {
                                 bounds.left, bounds.right, width, semanticPath
                             )
                             val line = ChatLine(value, bounds.left, bounds.top, bounds.right, bounds.bottom, attribution)
-                            if (bounds.top < height * 0.17f && bounds.width() < width * 0.85f &&
-                                value.length in 2..32 && !value.contains("\n")) headerCandidates.add(line)
+
                             if (bounds.top >= height * 0.14f && bounds.bottom <= height * 0.82f &&
                                 bounds.width() < width * 0.92f) found.add(line)
                         }
