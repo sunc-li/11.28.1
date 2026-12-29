@@ -1,5 +1,7 @@
 package com.suncli.groksocial.ai
 
+// 小宝宝
+
 /** A visible time label is contextual, never fabricated as a precise per-message timestamp. */
 data class HistoryMessage(val sender: String, val text: String, val visibleTime: String = "",
                           val observedAt: Long = 0, val gapBefore: Boolean = false)
