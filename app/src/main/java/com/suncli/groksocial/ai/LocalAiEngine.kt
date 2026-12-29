@@ -175,7 +175,13 @@ object LocalAiEngine {
                 playful = ""; direct = ""
                 reason = "及时收住比任何话术都重要。"
             }
-            kind == Intent.DRY && dryCount >= 3 -> {
+            // A concrete question always outranks stale short-reply statistics.
+            // Do not show the canned "you go get busy" trio when the latest text
+            // contains a question cue, even if older messages were short.
+            kind == Intent.DRY && dryCount >= 3 &&
+                latest.length <= 6 &&
+                !has(latest, listOf("怎么", "为什么", "哪里", "哪儿", "什么", "吗", "还是", "是否", "是不是", "几点", "谁")) &&
+                !latest.endsWith("?") && !latest.endsWith("？") -> {
                 assessment = "最近连续出现简短回应，互动热度偏低；原因不能仅凭文字确定。"
                 rhythm = "放松一点，不连环提问，把主动权交还给对方。"
                 best = "哈哈，行，那你先忙你的。等你有空、有想聊的再来找我。"
