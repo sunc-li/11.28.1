@@ -160,7 +160,8 @@ class OverlayService : Service() {
                                 else -> "UNKNOWN"
                             }
                             prefs.edit().putString(key, value).apply()
-                            Toast.makeText(this@OverlayService, "已保存归属纠正；新分析将在下一次聊天刷新时更新", Toast.LENGTH_SHORT).show()
+                            ScreenReaderService.requestCapture()
+                            Toast.makeText(this@OverlayService, "已保存归属纠正，正在重新识别当前聊天", Toast.LENGTH_SHORT).show()
                         }
                         .setNegativeButton("取消", null)
                         .create()
