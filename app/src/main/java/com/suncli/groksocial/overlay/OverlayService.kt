@@ -151,7 +151,7 @@ class OverlayService : Service() {
                     Toast.makeText(this@OverlayService, "暂时没有可纠正的最新消息", Toast.LENGTH_SHORT).show()
                 } else {
                     val key = "sender_override_${message.hashCode()}"
-                    AlertDialog.Builder(this@OverlayService)
+                    val dialog = AlertDialog.Builder(this@OverlayService)
                         .setTitle("这条消息是谁发送的？")
                         .setItems(arrayOf("对方发送", "我发送", "无法确定")) { _, which ->
                             val value = when (which) {
@@ -160,10 +160,20 @@ class OverlayService : Service() {
                                 else -> "UNKNOWN"
                             }
                             prefs.edit().putString(key, value).apply()
-                            Toast.makeText(this@OverlayService, "已保存归属纠正，将用于后续分析", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(this@OverlayService, "已保存归属纠正；新分析将在下一次聊天刷新时更新", Toast.LENGTH_SHORT).show()
                         }
                         .setNegativeButton("取消", null)
-                        .show()
+                        .create()
+                    // This dialog is launched from a Service, not an Activity.
+                    // Give it an overlay window type explicitly; otherwise Android
+                    // may reject the application-dialog token and destroy the overlay.
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        dialog.window?.setType(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY)
+                    } else {
+                        @Suppress("DEPRECATION")
+                        dialog.window?.setType(WindowManager.LayoutParams.TYPE_PHONE)
+                    }
+                    dialog.show()
                 }
             }
         }
