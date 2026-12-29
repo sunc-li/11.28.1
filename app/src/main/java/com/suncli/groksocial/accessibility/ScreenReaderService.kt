@@ -239,7 +239,9 @@ class ScreenReaderService : AccessibilityService() {
         updateImageOpeners(transcript, uiState.imageDescriptions, prefs)
 
         val snapshot = if (transcript.isBlank()) "" else
-            (if (contactName.isNotBlank()) "[当前聊天对象] $contactName\n" else "") + transcript.takeLast(8800)
+            "[聊天应用包名] $sourcePackage\n" +
+                (if (contactName.isNotBlank()) "[当前聊天对象] $contactName\n" else "") +
+                transcript.takeLast(8800)
         val changed = snapshot.isNotBlank() && snapshot != lastSnapshot
         if (changed) {
             lastSnapshot = snapshot
