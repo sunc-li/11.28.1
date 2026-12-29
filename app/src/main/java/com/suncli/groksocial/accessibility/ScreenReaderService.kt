@@ -210,7 +210,8 @@ class ScreenReaderService : AccessibilityService() {
             }
         }
 
-        val uiState = inspectUi(root)        val composeActive = isSupportedChatApp(sourcePackage) && uiState.inputFocused && uiState.keyboardVisible
+        val uiState = inspectUi(root)
+        val composeActive = isSupportedChatApp(sourcePackage) && uiState.inputFocused && uiState.keyboardVisible
         prefs.edit().putBoolean("input_focused", uiState.inputFocused)
             .putBoolean("keyboard_visible", uiState.keyboardVisible)
             .putBoolean("compose_active", composeActive)
