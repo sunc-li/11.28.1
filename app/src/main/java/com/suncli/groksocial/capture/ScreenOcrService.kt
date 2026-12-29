@@ -129,6 +129,7 @@ class ScreenOcrService : Service() {
                             lastOcrSnapshot = text
                             val prefs = getSharedPreferences("local_screen_context", MODE_PRIVATE)
                             val edit = prefs.edit().putString("latest_ocr_text", text)
+                                .putInt("ocr_message_candidates", directionalLines.size)
                                 .putLong("ocr_at", System.currentTimeMillis())
                                 .putString("suggestion_mode", "reply")
                             if (contactCandidate.isNotBlank()) edit.putString("contact_display_name", contactCandidate)
