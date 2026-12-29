@@ -217,14 +217,15 @@ class ScreenReaderService : AccessibilityService() {
         if (contactName.isNotBlank()) {
             prefs.edit().putString("contact_display_name", contactName).apply()
         }
-        val transcript = chatLines.joinToString("\n") { line ->
-            // Keep the stable "对方：" prefix consumed by the offline idle-topic parser.
-            "${line.attribution.sender.label}：${line.text}"
-        }
+        val transcript = chatLines.mapNotNull { line ->
+            val normalized = normalizeChatText(line.text)
+            if (normalized.isBlank()) null
+            else "${line.attribution.sender.label}：$normalized"
+        }.joinToString("\n")
         updateImageOpeners(transcript, uiState.imageDescriptions, prefs)
 
         val snapshot = if (transcript.isBlank()) "" else
-            (if (contactName.isNotBlank()) "[当前聊天对象] $contactName\\n" else "") + transcript.takeLast(8800)
+            (if (contactName.isNotBlank()) "[当前聊天对象] $contactName\n" else "") + transcript.takeLast(8800)
         val changed = snapshot.isNotBlank() && snapshot != lastSnapshot
         if (changed) {
             lastSnapshot = snapshot
@@ -349,6 +350,9 @@ class ScreenReaderService : AccessibilityService() {
             sendBroadcast(Intent(ACTION_ANALYSIS_UPDATED).setPackage(packageName))
         }
     }
+
+    private fun normalizeChatText(value: String): String =
+        value.replace(Regex("[\\r\\n\\t ]+"), " ").trim()
 
     private fun collectChatLines(root: AccessibilityNodeInfo): Pair<List<ChatLine>, String> {
         val found = mutableListOf<ChatLine>()
