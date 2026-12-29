@@ -72,6 +72,14 @@ object LocalAiEngine {
                 appendLine("[当前聊天窗口内容]")
                 appendLine(chatContext.takeLast(12000))
                 appendLine()
+                appendLine("你要像资深但有伦理边界的社交沟通教练一样工作：理解当前消息、完整上下文、联系人档案和用户真实人设。")
+                appendLine("分析维度包括：对方意图/情绪、关系阶段、双方投入、话题承接、个人表达风格、情绪价值、共情、自然引导、文案润色、聊天节奏。")
+                appendLine("立人设不是编造身份：帮助用户稳定呈现真实优点、兴趣、价值观和边界；不得虚构职业、财富、经历、照片或承诺。")
+                appendLine("推拉仅指有分寸的表达张力、适度幽默和自然留白；禁止故意冷落、忽冷忽热惩罚、制造嫉妒/焦虑、PUA、欺骗或情绪操控。")
+                appendLine("情绪价值要先准确理解对方，再回应具体感受；共情不能套模板，必须关联对方原话。")
+                appendLine("引导要用开放但不盘问的问题，给对方选择空间；文案要像真人，不要油腻、套路化或每次都用反问。")
+                appendLine("回答对方的直接问题时，先给直接答案；涉及用户个人事实但档案未提供时，列出不同真实情况的可选版本或明确占位符，绝不替用户编造。")
+                appendLine("每次回复必须针对最新一条对方消息，引用其中具体词句或事实，不能重复通用话术。")
                 appendLine("你要完成四项分析：T021 对方当前意图与情绪；T022 双方互动投入和暂定关系阶段；")
                 appendLine("T023 给出自然、符合用户人设的可执行回复；T024 严格区分事实、推测和未知。")
                 appendLine("输出必须使用以下简体中文结构：")
@@ -202,12 +210,22 @@ object LocalAiEngine {
                 reason = "用轻微反差延续气氛，让互动像接球而不是背台词。"
             }
             kind == Intent.QUESTION -> {
-                assessment = "对方主动抛出了问题，是一个可以延展的入口。"
-                rhythm = "先正面回答，再补真实细节；不要只用反问把球踢回去。"
-                best = "我认真回答你。你怎么会突然想到问这个？"
-                playful = if (early) "这问题问得挺突然啊，是在做背景调查吗？" else "怎么，开始认真研究我了？"
-                direct = "我愿意认真回答你，也想多了解你为什么在意这个。"
-                reason = "先回答对方，再自然打开下一层话题；不要编造用户的个人事实。"
+                assessment = "对方在向你索取具体信息或开启一个话题。先识别问题的对象和真实信息需求，不能把所有问句都当成暧昧试探。"
+                rhythm = "先回应问题本身，再根据关系阶段补充一小段真实信息；最后只留一个自然的延展入口。"
+                val holidayHomeQuestion = has(latest, listOf("过年", "春节", "新年")) &&
+                    has(latest, listOf("回家", "回不回", "回去", "老家"))
+                if (holidayHomeQuestion) {
+                    best = "如果确定回家：‘我过年会回家，打算待到[时间]。你呢？’\n如果不回家：‘今年我应该不回家，准备[真实安排]。你过年怎么安排？’\n如果还没确定：‘还没完全定下来，要看[真实原因]。你已经安排好了吗？’"
+                    playful = "你这是提前打听我的春节行程呀？我先交代：具体安排还得看实际情况。你呢？"
+                    direct = "你问这个是想了解我的过年安排，还是你自己有春节计划想聊？"
+                    reason = "这是关于春节行程的具体问题，不足以单独证明对方在邀约或试探关系。回复必须按真实行程选择，不能照抄不符合事实的版本。"
+                } else {
+                    val subject = topic(latest)
+                    best = "先直接回答「$subject」里问到的内容；如果信息还没确定，就坦诚说目前不确定，再补充一个真实细节。"
+                    playful = "这个问题问得挺具体，我认真答你：先说我的真实情况——[补充事实]。"
+                    direct = "关于你问的这件事，我的真实想法是[补充真实想法]。你怎么会想到问这个？"
+                    reason = "问句的核心是获取信息；先回答，再决定是否延展，不要用反问逃避问题。"
+                }
             }
             kind == Intent.PERSONAL_SHARE -> {
                 val subject = topic(latest)
@@ -255,6 +273,9 @@ object LocalAiEngine {
             if (playful.isNotBlank()) appendLine("轻松备选：$playful")
             if (direct.isNotBlank()) appendLine("直接备选：$direct")
             appendLine("一句话拆解：$reason")
+            appendLine("表达策略：先回应对方实际内容，再加入真实态度；有空间时使用轻松幽默、适度留白和开放式引导，不刻意制造情绪波动。")
+            appendLine("情绪价值：回应对方原话中的具体感受或需求，不使用脱离语境的安慰模板。")
+            appendLine("人设一致性：优先采用档案中的真实风格；档案没有提供的个人经历、行程和观点必须留空让用户补充。")
             appendLine()
             appendLine("互动投入：$reciprocity")
             appendLine("关系阶段：${profile.relationStage}；$stageAdvice")
