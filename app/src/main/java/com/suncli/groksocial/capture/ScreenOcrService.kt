@@ -24,12 +24,8 @@ import androidx.core.app.NotificationCompat
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.chinese.ChineseTextRecognizerOptions
-import com.suncli.groksocial.ai.DeepSeekClient
 import com.suncli.groksocial.accessibility.MessageAttribution
 import java.util.concurrent.atomic.AtomicBoolean
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
 
 /** User-consented screen OCR. Android displays its own screen-capture indicator. */
 class ScreenOcrService : Service() {
@@ -104,16 +100,17 @@ class ScreenOcrService : Service() {
                                 val box = line.boundingBox
                                 val value = line.text.trim()
                                 box != null && box.top < screenHeight * 0.17f &&
-                                    value.length in 2..24 && value !in setOf("微信", "消息", "返回", "聊天", "通讯录", "发现", "设置")
+                                    value.length in 2..24 &&
+                                    !isCoachOverlayText(value) &&
+                                    value !in setOf("微信", "消息", "返回", "聊天", "通讯录", "发现", "设置")
                             }
                             .sortedBy { it.boundingBox?.top ?: Int.MAX_VALUE }
                             .firstOrNull()?.text?.trim().orEmpty()
                         val directionalLines = allLines.mapNotNull { line ->
                                 val value = line.text.trim()
                                 val bounds = line.boundingBox
-                                if (value.length < 2 || bounds == null ||
-                                    value.contains("军师") || value == "复制" || value == "填入" ||
-                                    value.contains("开启截图识别") || value.contains("关闭截图识别")) {
+                                if (value.length < 2 || bounds == null || isCoachOverlayText(value) ||
+                                    value == "复制" || value == "填入") {
                                     null
                                 } else {
                                     val attribution = MessageAttribution.classify(
@@ -131,30 +128,10 @@ class ScreenOcrService : Service() {
                                 .putString("suggestion_mode", "reply")
                             if (contactCandidate.isNotBlank()) edit.putString("contact_display_name", contactCandidate)
                             edit.apply()
-                            // OCR supplements accessibility text; only changed OCR snapshots trigger analysis.
-                            val combined = listOf(
-                                "[当前聊天窗口文字]", prefs.getString("latest_text", "").orEmpty(),
-                                "[屏幕 OCR，按左右位置标注]", text,
-                                prefs.getString("latest_audio_text", "").orEmpty()
-                            ).filter { it.isNotBlank() }.joinToString("\n")
-                            val now = System.currentTimeMillis()
-                            // OCR is a local supplement while browsing. Cloud analysis is only allowed
-                            // when the user has focused the chat composer and the keyboard is visible.
-                            if (prefs.getBoolean("compose_active", false) && now - lastOcrAnalysisAt >= 8_000L) {
-                                lastOcrAnalysisAt = now
-                                CoroutineScope(Dispatchers.IO).launch {
-                                    if (!prefs.getBoolean("compose_active", false)) return@launch
-                                    runCatching {
-                                        DeepSeekClient.analyze(this@ScreenOcrService, combined.takeLast(9000), "reply")
-                                    }.onSuccess { analysis ->
-                                        if (prefs.getBoolean("compose_active", false)) {
-                                            prefs.edit().putString("latest_analysis", analysis)
-                                                .putString("suggestion_mode", "reply")
-                                                .putLong("analysis_at", System.currentTimeMillis()).apply()
-                                        }
-                                    }
-                                }
-                            }
+                            // OCR is input only. Never run a second, competing analysis
+                            // pipeline here: it used to overwrite the accessibility result
+                            // with a different/stale prompt every few seconds.
+                            com.suncli.groksocial.accessibility.ScreenReaderService.requestReanalysis()
                         }
                     }
                     .addOnCompleteListener {
@@ -175,6 +152,18 @@ class ScreenOcrService : Service() {
             DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
             imageReader!!.surface, null, handler
         )
+    }
+
+    private fun isCoachOverlayText(value: String): Boolean {
+        val normalized = value.replace(Regex("[\\r\\n\\t ·•:：]+"), "").lowercase()
+        val markers = listOf(
+            "军师", "实时建议", "纠正归属", "开启截图识别", "关闭截图识别",
+            "复制后粘贴", "调整大小", "收起", "展开", "首选回复",
+            "轻松备选", "直接备选", "回复建议", "局势判断", "节奏建议",
+            "一句话拆解", "情绪价值", "人设一致性", "互动投入", "关系阶段",
+            "识别统计", "本地军师", "分析模式", "归属原则", "本地能力"
+        )
+        return markers.any { normalized.contains(it.lowercase()) }
     }
 
     private fun startForegroundCompat() {
