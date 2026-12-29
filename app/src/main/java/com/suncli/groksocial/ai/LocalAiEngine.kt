@@ -1,6 +1,7 @@
 package com.suncli.groksocial.ai
 
 import android.content.Context
+import kotlinx.coroutines.CancellationException
 
 /**
  * Offline-first social reasoning. This is a deterministic on-device analyzer,
@@ -57,6 +58,7 @@ object LocalAiEngine {
 
         // When a user-imported on-device LLM is ready, prefer its contextual
         // reasoning. If it fails, continue into the deterministic offline analyzer.
+        var modelFallbackReason: String? = null
         if (LocalModelRuntime.isReady) {
             val prompt = buildString {
                 appendLine(RelationshipProfile.buildPromptContext(context, detectedContact))
@@ -68,8 +70,15 @@ object LocalAiEngine {
                 appendLine("只把明确标记为对方的消息用于判断对方态度；不要自动发送消息。")
                 appendLine("将事实、推测和未知分开，使用简体中文，回复自然且尊重边界。")
             }
-            val generated = runCatching { LocalModelRuntime.generate(prompt) }.getOrNull()
-            if (!generated.isNullOrBlank()) return generated
+            try {
+                val generated = LocalModelRuntime.generate(prompt)
+                if (generated.isNotBlank()) return generated
+                modelFallbackReason = "模型返回空内容"
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                modelFallbackReason = error.message ?: error.javaClass.simpleName
+            }
         }
         val messages = parse(chatContext)
         val others = messages.filter { it.sender == "对方" }
@@ -219,6 +228,7 @@ object LocalAiEngine {
         return buildString {
             appendLine("【Grok Social · 本地军师】")
             appendLine("分析模式：完全本地运行 · 未调用 DeepSeek · 不产生云端 Token 费用")
+            modelFallbackReason?.let { appendLine("大模型状态：本次调用失败，已自动切换到本地备用分析（$it）") }
             appendLine("局势判断：$assessment")
             appendLine("节奏建议：$rhythm")
             appendLine("首选回复：$best")
