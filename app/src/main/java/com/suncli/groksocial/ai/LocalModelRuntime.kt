@@ -37,7 +37,10 @@ object LocalModelRuntime {
         val message: String = "尚未导入本地大模型",
         val availableMemoryMb: Long = 0L,
         val totalMemoryMb: Long = 0L,
-        val lastLoadDurationMs: Long = 0L
+        val lastLoadDurationMs: Long = 0L,
+        val lastGenerationDurationMs: Long = 0L,
+        val firstTokenLatencyMs: Long = 0L,
+        val generatedChunks: Int = 0
     )
 
     private val lock = Mutex()
@@ -200,15 +203,26 @@ object LocalModelRuntime {
                     message = "本地模型正在分析"
                 )
                 val output = StringBuilder()
+                val generationStartedAt = System.nanoTime()
+                var firstChunkLatencyMs = 0L
+                var chunkCount = 0
                 try {
                     active.sendMessageAsync(prompt).collect { message ->
                         val chunk = message.toString()
+                        if (chunkCount == 0) {
+                            firstChunkLatencyMs = (System.nanoTime() - generationStartedAt) / 1_000_000L
+                        }
+                        chunkCount += 1
                         output.append(chunk)
                         onChunk(chunk)
                     }
+                    val generationDurationMs = (System.nanoTime() - generationStartedAt) / 1_000_000L
                     mutableState.value = mutableState.value.copy(
                         status = Status.READY,
-                        message = "本地大模型已就绪"
+                        message = "本地大模型已就绪",
+                        lastGenerationDurationMs = generationDurationMs,
+                        firstTokenLatencyMs = firstChunkLatencyMs,
+                        generatedChunks = chunkCount
                     )
                     conversationTurns += 1
                     output.toString()
