@@ -300,7 +300,7 @@ class ScreenReaderService : AccessibilityService() {
         analysisJob = serviceScope.launch {
             // Coalesce accessibility-event bursts. Capture may poll every 2 seconds,
             // but model inference should wait for a stable snapshot.
-            delay(900L)
+            delay(1_400L)
             if (generation != analysisGeneration) return@launch
             // Local reasoning is allowed whenever chat text is available.
             // compose_active is checked only before the optional paid cloud enhancement.
@@ -613,5 +613,16 @@ class ScreenReaderService : AccessibilityService() {
 
         fun fillFocusedInput(context: android.content.Context, text: String): Boolean =
             activeInstance?.let { runCatching { it.fillInput(text) }.getOrDefault(false) } ?: false
+
+        /** Ask the single analysis owner to include the newest OCR supplement. */
+        fun requestReanalysis() {
+            val service = activeInstance ?: return
+            service.mainHandler.post {
+                if (service.destroyed) return@post
+                val prefs = service.getSharedPreferences("local_screen_context", MODE_PRIVATE)
+                val snapshot = prefs.getString("latest_text", "").orEmpty()
+                if (snapshot.isNotBlank()) service.scheduleAnalysis(snapshot, prefs)
+            }
+        }
     }
 }
