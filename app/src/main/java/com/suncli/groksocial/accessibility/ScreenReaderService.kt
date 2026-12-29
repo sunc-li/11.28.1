@@ -213,7 +213,7 @@ class ScreenReaderService : AccessibilityService() {
             }
         }
 
-        val (chatLines, contactName) = collectChatLines(root)
+        val (chatLines, contactName) = collectChatLines(root, prefs)
         if (contactName.isNotBlank()) {
             prefs.edit().putString("contact_display_name", contactName).apply()
         }
@@ -357,7 +357,7 @@ class ScreenReaderService : AccessibilityService() {
     private fun normalizeChatText(value: String): String =
         value.replace(Regex("[\\r\\n\\t ]+"), " ").trim()
 
-    private fun collectChatLines(root: AccessibilityNodeInfo): Pair<List<ChatLine>, String> {
+    private fun collectChatLines(root: AccessibilityNodeInfo, prefs: android.content.SharedPreferences): Pair<List<ChatLine>, String> {
         val found = mutableListOf<ChatLine>()
         val headerCandidates = mutableListOf<ChatLine>()
         val width = resources.displayMetrics.widthPixels
@@ -412,11 +412,23 @@ class ScreenReaderService : AccessibilityService() {
             .distinctBy { "${it.text.lowercase()}@${it.left / 24}:${it.top / 18}" }
             .sortedWith(compareBy<ChatLine> { it.top }.thenBy { it.left })
             .takeLast(60)
+        val corrected = unique.map { line ->
+            val correction = prefs.getString("sender_override_${normalizeChatText(line.text).hashCode()}", "").orEmpty()
+            val sender = when (correction) {
+                "ME" -> MessageAttribution.Sender.ME
+                "OTHER" -> MessageAttribution.Sender.OTHER
+                "UNKNOWN" -> MessageAttribution.Sender.UNKNOWN
+                else -> null
+            }
+            if (sender == null) line else line.copy(
+                attribution = MessageAttribution.Result(sender, 100, "用户手动纠正")
+            )
+        }
         val contact = headerCandidates
             .filter { it.text.length in 2..24 }
             .sortedWith(compareBy<ChatLine> { it.top }.thenBy { kotlin.math.abs((it.left + it.right) / 2 - width / 2) })
             .firstOrNull()?.text.orEmpty()
-        return unique to contact
+        return corrected to contact
     }
 
     private fun isSupportedChatApp(packageName: String): Boolean =
