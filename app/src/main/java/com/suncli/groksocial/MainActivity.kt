@@ -27,6 +27,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Card
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -103,6 +105,7 @@ private fun GrokSocialApp(requestScreenCapture: Boolean = false) {
     var selectedSection by remember { mutableStateOf("home") }
     val runtimeSnapshot by LocalModelRuntime.state.collectAsState()
     var modelImportStatus by remember { mutableStateOf("模型文件需由你自行下载并选择导入；不会自动下载或上传") }
+    var showDeleteModelConfirm by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val modelPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
@@ -221,10 +224,49 @@ private fun GrokSocialApp(requestScreenCapture: Boolean = false) {
     }
 
     LaunchedEffect(Unit) {
+        val savedModel = File(context.filesDir, "models/user-model.litertlm")
+        if (savedModel.isFile && savedModel.length() > 0L) {
+            modelImportStatus = "检测到上次导入的本地模型，正在重新加载…"
+            LocalModelRuntime.load(context, savedModel, useGpu = false)
+            modelImportStatus = LocalModelRuntime.state.value.message
+        }
+    }
+
+    LaunchedEffect(Unit) {
         while (true) {
             refreshLocalData()
             delay(1200)
         }
+    }
+
+    if (showDeleteModelConfirm) {
+        AlertDialog(
+            onDismissRequest = { showDeleteModelConfirm = false },
+            title = { Text("删除本地模型文件？") },
+            text = { Text("这会卸载当前模型并删除应用私有目录中的模型文件。删除后仍可使用本机规则分析；如需大模型功能，需要重新导入模型。") },
+            confirmButton = {
+                TextButton(onClick = {
+                    showDeleteModelConfirm = false
+                    scope.launch {
+                        runCatching {
+                            LocalModelRuntime.unload()
+                            withContext(Dispatchers.IO) {
+                                val file = File(context.filesDir, "models/user-model.litertlm")
+                                if (file.exists()) require(file.delete()) { "无法删除模型文件" }
+                                File(context.filesDir, "models/user-model.litertlm.importing").delete()
+                            }
+                        }.onSuccess {
+                            modelImportStatus = "本地模型文件已删除；离线规则分析仍可使用"
+                        }.onFailure {
+                            modelImportStatus = "删除失败：${it.message ?: "未知错误"}"
+                        }
+                    }
+                }) { Text("确认删除") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteModelConfirm = false }) { Text("取消") }
+            }
+        )
     }
 
     MaterialTheme(colorScheme = darkColorScheme()) {
@@ -289,9 +331,15 @@ private fun GrokSocialApp(requestScreenCapture: Boolean = false) {
                                                 .onFailure { modelImportStatus = "卸载失败：${it.message}" }
                                         }
                                     },
-                                    enabled = runtimeSnapshot.status == LocalModelRuntime.Status.READY,
+                                    enabled = runtimeSnapshot.status == LocalModelRuntime.Status.READY ||
+                                        runtimeSnapshot.status == LocalModelRuntime.Status.GENERATING,
                                     modifier = Modifier.fillMaxWidth()
-                                ) { Text("卸载本地大模型") }
+                                ) { Text("卸载本地大模型（保留文件）") }
+                                OutlinedButton(
+                                    onClick = { showDeleteModelConfirm = true },
+                                    enabled = File(context.filesDir, "models/user-model.litertlm").exists(),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) { Text("删除本地模型文件") }
                             }
                         }
                     }
