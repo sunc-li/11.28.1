@@ -137,7 +137,7 @@ private fun GrokSocialApp(requestScreenCapture: Boolean = false) {
                     withContext(Dispatchers.IO) {
                         destination.parentFile?.mkdirs()
                         if (expectedSize != null && expectedSize > 0L) {
-                            require(destination.parentFile?.usableSpace ?: 0L >= expectedSize) {
+                            require((destination.parentFile?.usableSpace ?: 0L) >= expectedSize) {
                                 "设备可用空间不足，模型文件需要 ${expectedSize / (1024 * 1024)} MB"
                             }
                         }
