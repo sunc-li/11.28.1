@@ -71,10 +71,12 @@ jobs:
         run: gradle --no-daemon :app:assembleDebug
       - name: Verify packaged offline weights
         run: |
-          unzip -l app/build/outputs/apk/debug/app-debug.apk | grep -F 'assets/models/qwen3_0.6b_nothink_q4_block32_ekv1280.litertlm'
-          unzip -p app/build/outputs/apk/debug/app-debug.apk assets/models/qwen3_0.6b_nothink_q4_block32_ekv1280.litertlm | sha256sum | grep -F '2df6821ec12702dafd33915e7a1a1adc7c4b053f3672fd9555dfaf3a114c4139'
-          unzip -p app/build/outputs/apk/debug/app-debug.apk assets/models/vosk-model-small-cn-0.22.zip | sha256sum | grep -F '3af8b0e7e0f835ae9d414ce5df580237a3cfb08d586c9fbbb0f7ff29ad5b14ba'
-          unzip -l app/build/outputs/apk/debug/app-debug.apk | grep -F 'lib/arm64-v8a/libvosk.so'
+          unzip -l app/build/outputs/apk/debug/app-arm64-v8a-debug.apk | grep -F 'assets/models/qwen3_0.6b_nothink_q4_block32_ekv1280.litertlm'
+          unzip -p app/build/outputs/apk/debug/app-arm64-v8a-debug.apk assets/models/qwen3_0.6b_nothink_q4_block32_ekv1280.litertlm | sha256sum | grep -F '2df6821ec12702dafd33915e7a1a1adc7c4b053f3672fd9555dfaf3a114c4139'
+          unzip -p app/build/outputs/apk/debug/app-arm64-v8a-debug.apk assets/models/vosk-model-small-cn-0.22.zip | sha256sum | grep -F '3af8b0e7e0f835ae9d414ce5df580237a3cfb08d586c9fbbb0f7ff29ad5b14ba'
+          unzip -l app/build/outputs/apk/debug/app-arm64-v8a-debug.apk | grep -F 'lib/arm64-v8a/libvosk.so'
+          unzip -p app/build/outputs/apk/debug/app-x86_64-debug.apk assets/models/qwen3_0.6b_nothink_q4_block32_ekv1280.litertlm | sha256sum | grep -F '2df6821ec12702dafd33915e7a1a1adc7c4b053f3672fd9555dfaf3a114c4139'
+          unzip -p app/build/outputs/apk/debug/app-x86_64-debug.apk assets/models/vosk-model-small-cn-0.22.zip | sha256sum | grep -F '3af8b0e7e0f835ae9d414ce5df580237a3cfb08d586c9fbbb0f7ff29ad5b14ba'
       - name: Verify APK signer
         env:
           EXPECTED_CERT_SHA256: ${{ secrets.GROK_SIGNING_CERT_SHA256 }}
@@ -82,7 +84,7 @@ jobs:
           set -euo pipefail
           apksigner="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)"
           test -x "$apksigner"
-          report="$("$apksigner" verify --print-certs app/build/outputs/apk/debug/app-debug.apk)"
+          report="$("$apksigner" verify --print-certs app/build/outputs/apk/debug/app-arm64-v8a-debug.apk)"
           printf '%s\n' "$report"
           if [[ -n "$EXPECTED_CERT_SHA256" ]]; then
             actual="$(printf '%s\n' "$report" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | tr -d ':' | tr '[:upper:]' '[:lower:]')"
@@ -95,8 +97,14 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: grok-social-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: grok-social-arm64-apk
+          path: app/build/outputs/apk/debug/app-arm64-v8a-debug.apk
+          if-no-files-found: error
+      - name: Upload emulator candidate
+        uses: actions/upload-artifact@v4
+        with:
+          name: grok-social-x86_64-smoke-apk
+          path: app/build/outputs/apk/debug/app-x86_64-debug.apk
           if-no-files-found: error
 
   smoke:
@@ -107,7 +115,7 @@ jobs:
       - name: Download verified candidate
         uses: actions/download-artifact@v4
         with:
-          name: grok-social-debug-apk
+          name: grok-social-x86_64-smoke-apk
           path: smoke-apk
       - name: Android 35 emulator launch smoke (no private data)
         shell: bash
@@ -135,7 +143,7 @@ jobs:
           done
           if [[ "$boot" != "1" ]]; then tail -60 "$RUNNER_TEMP/grok-emulator.log"; exit 1; fi
           adb shell input keyevent 82
-          adb install -r smoke-apk/app-debug.apk
+          adb install -r smoke-apk/app-x86_64-debug.apk
           adb logcat -c
           adb shell am start -W -n com.suncli.groksocial/.MainActivity
           found=0

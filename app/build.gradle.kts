@@ -23,6 +23,15 @@ android {
         versionName = "0.9.24"
     }
 
+    // OPPO Find X7 uses arm64; keep a separate x86_64 APK for emulator smoke tests.
+    splits {
+        abi {
+            isEnable = true
+            reset()
+            include("arm64-v8a", "x86_64")
+            isUniversalApk = false
+        }
+    }
     buildFeatures { compose = true }
 
     signingConfigs {
