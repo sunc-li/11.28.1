@@ -423,24 +423,33 @@ class ScreenReaderService : AccessibilityService() {
                         val hintParts = mutableListOf<String>()
                         var ancestor: AccessibilityNodeInfo? = node
                         var ancestorDepth = 0
-                        while (ancestor != null && ancestorDepth < 5) {
+                        while (ancestor != null && ancestorDepth < 6) {
                             hintParts += ancestor.viewIdResourceName.orEmpty()
                             hintParts += ancestor.contentDescription?.toString().orEmpty()
                             hintParts += ancestor.className?.toString().orEmpty()
                             ancestor = ancestor.parent
                             ancestorDepth++
                         }
-                        val attribution = MessageAttribution.classify(
-                            bounds.left, bounds.right, width, hintParts.joinToString(" ")
+                        val semanticPath = hintParts.joinToString(" ")
+                        val decision = ChatBubbleClassifier.classify(
+                            ChatBubbleClassifier.Candidate(
+                                text = value, top = bounds.top, bottom = bounds.bottom,
+                                left = bounds.left, right = bounds.right,
+                                screenWidth = width, screenHeight = height,
+                                className = node.className?.toString().orEmpty(),
+                                clickable = node.isClickable, editable = editable,
+                                contentDescriptionOnly = raw.isBlank(), semanticPath = semanticPath
+                            )
                         )
-                        val line = ChatLine(value, bounds.left, bounds.top, bounds.right, bounds.bottom, attribution)
-                        if (bounds.top < height * 0.17f && bounds.width() < width * 0.85f &&
-                            value.length in 2..32 && !value.contains("\n")) {
-                            headerCandidates.add(line)
-                        }
-                        if (bounds.top >= height * 0.12f && bounds.bottom <= height * 0.92f &&
-                            bounds.width() < width * 0.92f) {
-                            found.add(line)
+                        if (decision.accepted) {
+                            val attribution = MessageAttribution.classify(
+                                bounds.left, bounds.right, width, semanticPath
+                            )
+                            val line = ChatLine(value, bounds.left, bounds.top, bounds.right, bounds.bottom, attribution)
+                            if (bounds.top < height * 0.17f && bounds.width() < width * 0.85f &&
+                                value.length in 2..32 && !value.contains("\n")) headerCandidates.add(line)
+                            if (bounds.top >= height * 0.14f && bounds.bottom <= height * 0.82f &&
+                                bounds.width() < width * 0.92f) found.add(line)
                         }
                     }
                 }
