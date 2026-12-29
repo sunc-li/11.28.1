@@ -103,8 +103,8 @@ object RelationshipProfile {
             .putLong(evidenceKey + "at", System.currentTimeMillis()).apply()
     }
 
-    fun buildPromptContext(context: Context): String {
-        val p = load(context)
+    fun buildPromptContext(context: Context, contactName: String = load(context).contactName): String {
+        val p = if (contactName.isBlank()) load(context) else loadForContact(context, contactName)
         return buildString {
             appendLine("[我的人设资料卡]")
             appendLine("当前人设：${p.personaName}")
