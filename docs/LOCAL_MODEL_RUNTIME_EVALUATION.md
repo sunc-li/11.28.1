@@ -2,7 +2,7 @@
 
 更新日期：2026-12-29  
 决策策略：质量优先（quality）  
-状态：方案评估完成；尚未接入运行时，也未在目标 Android 真机完成性能验收。
+状态：T017 评估完成；T018 运行时与导入/调用代码已写入 main，尚未取得本轮构建验证结果，也未在目标 Android 真机完成性能验收。
 
 ## 1. 当前工程基线
 
@@ -49,7 +49,7 @@ Qwen3-1.7B、Qwen3-4B 等模型有社区转换版本和公开设备数据，但�
 1. 首选运行时：LiteRT-LM Kotlin API。
 2. 先做独立 benchmark 分支/模块，不直接替换 LocalAiEngine，也不在本次把大模型依赖塞入主 APK。
 3. 质量候选：Gemma 4 E2B-it；低资源对照：Qwen3-0.6B。先在实际设备对比，未完成对比前不宣称模型适配。
-4. 模型文件由用户明确选择下载；展示文件大小、所需存储、模型来源、网络流量提示和删除入口。
+4. 模型文件由用户明确选择下载并导入；不静默下载、不打包进 APK。导入到应用私有目录前提示需要额外存储空间。
 5. 模型初始化、生成、取消和关闭统一由单线程执行器管理；初始化放后台线程，不能阻塞主线程。
 6. 任何模型加载失败、内存不足或 GPU 不兼容时，必须保留可用的本地备用分析，不得卡死或要求强制连接 DeepSeek。
 7. 不允许把 MediaPipe maintenance-only API 作为新接入方案。
@@ -74,7 +74,18 @@ Qwen3-1.7B、Qwen3-4B 等模型有社区转换版本和公开设备数据，但�
 - 事实、推测、未知不混淆；
 - 飞行模式可用，DeepSeek 关闭时无云端请求。
 
-## 7. 参考资料
+## 7. T018 运行时接入记录（代码已写入，尚未构建验收）
+
+- 新增 `LocalModelRuntime.kt`，使用专用单线程执行器和互斥锁串行化 Engine、Conversation 的初始化、生成和释放。
+- 初始化通过后台协程执行；默认 CPU 后端，保留 GPU 后端入口；创建 Conversation 时设置简体中文军师系统指令。
+- 使用 LiteRT-LM Kotlin Flow 流式接口接收生成内容；取消生成时保留协程取消语义。
+- 释放顺序固定为 Conversation 在先、Engine 在后；初始化失败不把未初始化成功的 Engine 标记为可用。
+- 首页增加用户主动选择 `.litertlm` 文件的导入入口，复制到应用私有目录并通过临时文件替换，导入后尝试加载；没有自动下载或上传模型。
+- `LocalAiEngine.analyze` 在本地大模型已就绪时优先调用 LiteRT-LM，并将当前联系人档案和聊天上下文作为提示；模型未加载或生成失败时继续走现有离线规则分析。
+- 当前默认导入后使用 CPU 后端。GPU 兼容性、模型文件完整性/格式兼容、实际内存占用和生成质量仍需设备测试。
+- **验证边界：**以上为源码实现状态，不等于 Gradle 构建通过、APK 已安装或真机推理通过。本记录不把尚未取得的 CI 结果标为成功。
+
+## 8. 参考资料
 
 - LiteRT / LiteRT-LM 官方概览：https://developers.google.com/edge/litert
 - LiteRT-LM Android Kotlin 集成示例：https://github.com/google-ai-edge/litert-samples/tree/main/skills/android/litert-lm
