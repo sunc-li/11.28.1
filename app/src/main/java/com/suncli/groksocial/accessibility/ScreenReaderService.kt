@@ -420,7 +420,7 @@ class ScreenReaderService : AccessibilityService() {
                 this@ScreenReaderService, snapshot,
                 prefs.getString("contact_display_name", "").orEmpty().ifBlank { RelationshipProfile.load(this@ScreenReaderService).contactName }
             )
-            if (!prefs.getBoolean("compose_active", false) ||
+            if (!LatestMessageGate.canReply(combinedContext) || !prefs.getBoolean("compose_active", false) ||
                 !prefs.getBoolean("deepseek_enabled", false)) {
                 prefs.edit().putString("analysis_state", if (localResult.isSuccess) AnalysisState.COMPLETE_LOCAL else AnalysisState.COMPLETE_LOCAL_FALLBACK).apply()
                 return@launch

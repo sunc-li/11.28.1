@@ -67,6 +67,29 @@ object LocalAiEngine {
             else -> "unknown-$sourcePackage-${System.nanoTime()}"
         }
 
+        val messages = parse(chatContext)
+        val chronologicalLatest = messages.lastOrNull()
+        // Never silently analyze an older incoming message when the newest visible
+        // message has ambiguous sender attribution. This was producing stale,
+        // generic suggestions for a previous chat turn.
+        if (chronologicalLatest?.sender == "未知") {
+            return buildString {
+                appendLine("【Grok Social · 本地识别待确认】")
+                appendLine("最新识别到的消息：${chronologicalLatest.text.take(120)}")
+                appendLine("这条消息的发送者暂时无法可靠判断，因此不会拿上一条旧消息冒充最新问题来生成回复。")
+                appendLine("请使用「纠正归属」将这条消息标记为对方或我发送，再重新分析。")
+            }
+        }
+        if (chronologicalLatest?.sender == "我") {
+            return buildString {
+                appendLine("【Grok Social · 等待对方回应】")
+                appendLine("最新一条可见消息是你发出的：「${chronologicalLatest.text.take(120)}」")
+                appendLine("目前没有更新的对方消息，因此不会拿上面更早的提问冒充最新问题来生成回复。")
+                appendLine("建议：先给对方正常回应的时间；如果后续有新消息，再根据新消息和完整上下文分析。")
+            }
+        }
+        if (chronologicalLatest == null) return "当前未读取到有效聊天消息，请确认识别权限。"
+
         // When a user-imported on-device LLM is ready, prefer its contextual
         // reasoning. If it fails, continue into the deterministic offline analyzer.
         var modelFallbackReason: String? = null
@@ -111,27 +134,6 @@ object LocalAiEngine {
                 throw cancelled
             } catch (error: Exception) {
                 modelFallbackReason = error.message ?: error.javaClass.simpleName
-            }
-        }
-        val messages = parse(chatContext)
-        val chronologicalLatest = messages.lastOrNull()
-        // Never silently analyze an older incoming message when the newest visible
-        // message has ambiguous sender attribution. This was producing stale,
-        // generic suggestions for a previous chat turn.
-        if (chronologicalLatest?.sender == "未知") {
-            return buildString {
-                appendLine("【Grok Social · 本地识别待确认】")
-                appendLine("最新识别到的消息：${chronologicalLatest.text.take(120)}")
-                appendLine("这条消息的发送者暂时无法可靠判断，因此不会拿上一条旧消息冒充最新问题来生成回复。")
-                appendLine("请使用「纠正归属」将这条消息标记为对方或我发送，再重新分析。")
-            }
-        }
-        if (chronologicalLatest?.sender == "我") {
-            return buildString {
-                appendLine("【Grok Social · 等待对方回应】")
-                appendLine("最新一条可见消息是你发出的：「${chronologicalLatest.text.take(120)}」")
-                appendLine("目前没有更新的对方消息，因此不会拿上面更早的提问冒充最新问题来生成回复。")
-                appendLine("建议：先给对方正常回应的时间；如果后续有新消息，再根据新消息和完整上下文分析。")
             }
         }
         val others = messages.filter { it.sender == "对方" }

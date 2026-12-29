@@ -1,6 +1,7 @@
 package com.suncli.groksocial.ai
 
 import android.content.Context
+import com.suncli.groksocial.accessibility.LatestMessageGate
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
@@ -11,6 +12,7 @@ import kotlinx.coroutines.withContext
 /** Explicit opt-in DeepSeek client. Requests are made only when the user enabled DeepSeek. */
 object DeepSeekClient {
     suspend fun analyze(context: Context, text: String, mode: String = "reply"): String = withContext(Dispatchers.IO) {
+        if (mode == "reply" && !LatestMessageGate.canReply(text)) return@withContext LocalAiEngine.analyze(context, text)
         val prefs = context.getSharedPreferences("local_screen_context", Context.MODE_PRIVATE)
         // Hard safety gate: browsing, screen polling and idle timers must never spend API tokens.
         val composeActiveAt = prefs.getLong("compose_active_at", 0L)

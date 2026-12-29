@@ -227,12 +227,20 @@ object LocalModelRuntime {
                     conversationTurns += 1
                     output.toString()
                 } catch (cancelled: CancellationException) {
+                    runCatching { conversation?.close() }
+                    conversation = null
+                    activeConversationKey = ""
+                    conversationTurns = 0
                     mutableState.value = mutableState.value.copy(
                         status = Status.READY,
                         message = "本地模型生成已取消"
                     )
                     throw cancelled
                 } catch (error: Exception) {
+                    runCatching { conversation?.close() }
+                    conversation = null
+                    activeConversationKey = ""
+                    conversationTurns = 0
                     mutableState.value = mutableState.value.copy(
                         status = Status.ERROR,
                         message = "本地模型生成失败：${error.message ?: error.javaClass.simpleName}"
