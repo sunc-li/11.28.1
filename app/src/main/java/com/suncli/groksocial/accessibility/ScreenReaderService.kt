@@ -434,7 +434,7 @@ class ScreenReaderService : AccessibilityService() {
         }
         while (i < base.size) merged.add(base[i++])
         while (j < supplement.size) merged.add(supplement[j++])
-        return (header + merged).joinToString("\\n")
+        return (header + merged).joinToString("\n")
     }
 
     private fun collectChatLines(root: AccessibilityNodeInfo, prefs: android.content.SharedPreferences): Pair<List<ChatLine>, String> {
