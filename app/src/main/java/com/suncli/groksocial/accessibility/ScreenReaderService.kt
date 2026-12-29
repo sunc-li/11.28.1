@@ -383,6 +383,9 @@ class ScreenReaderService : AccessibilityService() {
 
         fun visit(node: AccessibilityNodeInfo?, depth: Int) {
             if (node == null || depth > 22 || found.size >= 180) return
+            // Never ingest nodes owned by Grok Social itself. The floating coach is
+            // drawn above the chat app and must not become part of the conversation.
+            if (node.packageName?.toString() == packageName) return
             val editable = node.isPassword || node.isEditable ||
                 node.className?.toString()?.contains("EditText", true) == true
             if (!editable) {
@@ -393,7 +396,7 @@ class ScreenReaderService : AccessibilityService() {
                     raw.isBlank() && desc.length in 2..120 -> desc
                     else -> ""
                 }
-                if (value.isNotBlank() && !looksSensitive(value) && !isUiChrome(value)) {
+                if (value.isNotBlank() && !looksSensitive(value) && !isUiChrome(value) && !isAssistantOverlayText(value)) {
                     val bounds = Rect()
                     runCatching { node.getBoundsInScreen(bounds) }
                     if (bounds.width() > 0 && bounds.height() > 0) {
@@ -474,6 +477,22 @@ class ScreenReaderService : AccessibilityService() {
 
     private fun isSupportedChatApp(packageName: String): Boolean =
         ChatAppAdapter.resolve(packageName) != null
+
+    /**
+     * Text labels rendered by our own floating coach are controls/help text,
+     * not chat messages. Filter both individual labels and merged accessibility
+     * descriptions before attribution or transcript construction.
+     */
+    private fun isAssistantOverlayText(value: String): Boolean {
+        val v = value.replace(Regex("[\\r\\n\\t ]+"), "").lowercase()
+        val markers = listOf(
+            "纠正归属", "关闭截图识别", "开启截图识别", "收起", "调整大小",
+            "复制后粘贴", "复制建议", "军师", "归属原则", "本地能力",
+            "回复建议", "针对对方最新消息", "未知消息不猜测",
+            "截图识别", "悬浮窗", "正在结合刚才的聊天内容"
+        )
+        return markers.any { it.lowercase() in v }
+    }
 
     private fun isUiChrome(value: String): Boolean {
         val v = value.trim()
