@@ -51,9 +51,11 @@ private fun MediaInsightScreen(initial:Uri?,onBack:()->Unit){
     var working by remember{mutableStateOf(false)}
     var job by remember{mutableStateOf<Job?>(null)}
     var progress by remember{mutableStateOf("")}
+    var lesson by remember{mutableStateOf("")}
+    var lessonTitle by remember{mutableStateOf("沟通学习笔记")}
     val picker=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){uri->
         if(uri!=null && uri.scheme=="content"){
-            selected=uri;evidence=null;transcript="";answer="";status="已选择，点击开始本机分析。"
+            selected=uri;evidence=null;transcript="";answer="";lesson="";status="已选择，点击开始本机分析。"
         }
     }
     fun analyze(audioTrack:Boolean=false){
@@ -63,7 +65,7 @@ private fun MediaInsightScreen(initial:Uri?,onBack:()->Unit){
             status="未能确认媒体格式，请通过系统文件选择器选择支持的媒体。";return
         }
         if(working)return
-        working=true;progress="";evidence=null;answer="";transcript=""
+        working=true;progress="";evidence=null;answer="";transcript="";lesson=""
         status="正在本机处理媒体…（不会联网或自动录音）"
         job=scope.launch{
             try{
@@ -100,6 +102,24 @@ private fun MediaInsightScreen(initial:Uri?,onBack:()->Unit){
             finally{working=false}
         }
     }
+    fun extractLesson(){
+        val current=evidence ?: return
+        if(working)return
+        if(transcript.isBlank()){status="只有图像类别，不足以提炼沟通方法。可以先转写视频音轨或手动补充文字。";return}
+        if(!LocalModelRuntime.isReady){status="本地大模型未就绪，可自行整理并输入学习笔记。";return}
+        working=true
+        status="正在提炼可实践的沟通原则，待你确认。"
+        job=scope.launch{
+            try {
+                val prompt="下面是用户提供的沟通学习材料文字。只提炼其中可实践的真诚表达、倾听、互相理解和尊重边界的原则；不要提炼操纵、欺骗、施压或套路。没有足够依据就说无法提炼。材料：" +
+                    transcript.take(520)+"\n以2至3条简洁的自写笔记输出，不照搬原话。"
+                lesson = withTimeoutOrNull(25_000L){LocalModelRuntime.generate(prompt,"lesson:${System.nanoTime()}")}?.trim()?.take(1000).orEmpty()
+                status=if(lesson.isBlank())"没有得到可靠的学习笔记，可手动整理。"else"草稿生成；请核对编辑并确认保存。"
+            }catch(cancelled:CancellationException){throw cancelled}
+            catch(_:Throwable){status="本地提炼失败，可手动整理。"}
+            finally{working=false}
+        }
+    }
     MaterialTheme(colorScheme=darkColorScheme()){
         Scaffold{padding->
             Column(Modifier.fillMaxSize().padding(padding).padding(16.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)){
@@ -121,6 +141,14 @@ private fun MediaInsightScreen(initial:Uri?,onBack:()->Unit){
                     OutlinedTextField(value=transcript,onValueChange={transcript=it.take(6000)},label={Text("识别到的文字（可校对）")},minLines=3,modifier=Modifier.fillMaxWidth())
                     OutlinedTextField(value=question,onValueChange={question=it.take(300)},label={Text("想问军师什么")},modifier=Modifier.fillMaxWidth())
                     Button(onClick={ask()},enabled=!working,modifier=Modifier.fillMaxWidth()){Text("军师基于这些内容给出建议")}
+                    OutlinedButton(onClick={extractLesson()},enabled=!working&&transcript.isNotBlank(),modifier=Modifier.fillMaxWidth()){Text("提炼沟通学习要点")}
+                    OutlinedTextField(value=lessonTitle,onValueChange={lessonTitle=it.take(80)},label={Text("学习笔记标题")},modifier=Modifier.fillMaxWidth())
+                    OutlinedTextField(value=lesson,onValueChange={lesson=it.take(3000)},label={Text("仅保存你确认的学习要点（不要存私人聊天）")},modifier=Modifier.fillMaxWidth(),minLines=2)
+                    OutlinedButton(onClick={
+                        runCatching{KnowledgeLibrary.addText(context,lessonTitle,lesson,"本人确认的本地媒体学习笔记")}
+                            .onSuccess{status="学习笔记已保存在本机资料库（未修改模型权重），后续相关交流可参考。";lesson=""}
+                            .onFailure{status=it.message ?: "学习笔记保存失败"}
+                    },enabled=!working&&lesson.isNotBlank(),modifier=Modifier.fillMaxWidth()){Text("确认保存学习笔记") }
                 }
                 if(answer.isNotBlank()){
                     Text("根据当前证据给出的建议",style=MaterialTheme.typography.titleMedium)

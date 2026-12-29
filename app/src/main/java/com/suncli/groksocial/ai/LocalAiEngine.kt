@@ -119,9 +119,13 @@ object LocalAiEngine {
                     appendLine("本人已确认且允许用于建议的记忆（仅作理解和语气参考；不主动披露私人事实）：")
                     appendLine(personal)
                 }
+                if (light) {
+                    val notes=KnowledgeLibrary.relevant(context,chatContext,85)
+                    if(notes.isNotBlank())appendLine("经本人确认的相关学习笔记："+notes)
+                }
                 if (!light) {
                     appendLine(RelationshipProfile.buildPromptContext(context, detectedContact).take(1000))
-                    appendLine(KnowledgeLibrary.promptContext(context).take(500))
+                    appendLine(KnowledgeLibrary.relevant(context,chatContext,500))
                 }
                 appendLine("最近对话（未知不是对方）：")
                 appendLine(CoachReplyContract.recentChat(chatContext, if (light) 360 else 1350))
