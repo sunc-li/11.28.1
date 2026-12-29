@@ -5,6 +5,8 @@ import android.content.ComponentName
 import android.content.Intent
 import android.provider.OpenableColumns
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import android.os.Bundle
 import android.os.Build
 import android.provider.Settings
@@ -133,7 +135,7 @@ private fun GrokSocialApp(requestScreenCapture: Boolean = false) {
                         }
                         require(temporary.isFile && temporary.length() > 0L) { "模型文件复制后为空" }
                         if (destination.exists()) require(destination.delete()) { "无法替换旧模型文件" }
-                        require(temporary.renameTo(destination)) { "无法完成模型文件安装" }
+                        Files.move(temporary.toPath(), destination.toPath(), StandardCopyOption.REPLACE_EXISTING)
                     }
                     LocalModelRuntime.load(context, destination, useGpu = false)
                     modelImportStatus = LocalModelRuntime.state.value.message
