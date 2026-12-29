@@ -10,6 +10,7 @@ import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityWindowInfo
 import android.view.accessibility.AccessibilityNodeInfo
 import com.suncli.groksocial.ai.DeepSeekClient
+import android.util.Log
 import com.suncli.groksocial.ai.LocalAiEngine
 import com.suncli.groksocial.ai.RelationshipProfile
 import kotlinx.coroutines.CoroutineScope
@@ -172,7 +173,7 @@ class ScreenReaderService : AccessibilityService() {
             idleGeneration++; idleJob?.cancel()
             mainHandler.removeCallbacks(idleCheck)
             prefs.edit().putString("idle_openers", "")
-                .putString("analysis_state", "local_only")
+                .putString("analysis_state", AnalysisState.COMPLETE_LOCAL)
                 .putString("capture_state", "聊天输入框/键盘未打开：本地分析继续，云端分析暂停").apply()
             sendBroadcast(Intent(ACTION_ANALYSIS_UPDATED).setPackage(packageName))
         }
@@ -250,7 +251,7 @@ class ScreenReaderService : AccessibilityService() {
         analysisJob?.cancel()
         prefs.edit()
             .putString("suggestion_mode", "reply")
-            .putString("analysis_state", "queued")
+            .putString("analysis_state", AnalysisState.QUEUED)
             .putLong("analysis_started_at", System.currentTimeMillis())
             .apply()
         analysisJob = serviceScope.launch {
@@ -267,7 +268,8 @@ class ScreenReaderService : AccessibilityService() {
 
             // Always put a local answer on screen first. A slow or failed cloud request
             // must never leave the panel empty or stuck on "analyzing".
-            val localFallback = runCatching {
+            prefs.edit().putString("analysis_state", AnalysisState.LOCAL_RUNNING).apply()
+            val localResult = runCatching {
                 LocalAiEngine.analyze(this@ScreenReaderService, combinedContext)
             }.getOrElse { error ->
                 "本机分析暂不可用：${error.message ?: "未识别到可用聊天内容"}\n" +
@@ -276,7 +278,7 @@ class ScreenReaderService : AccessibilityService() {
             if (generation != analysisGeneration) return@launch
             prefs.edit()
                 .putString("latest_analysis", localFallback)
-                .putString("analysis_state", "local_ready")
+                .putString("analysis_state", if (localResult.isSuccess) AnalysisState.LOCAL_READY else AnalysisState.FAILED)
                 .putLong("analysis_at", System.currentTimeMillis())
                 .apply()
             sendBroadcast(Intent(ACTION_ANALYSIS_UPDATED).setPackage(packageName))
@@ -284,11 +286,11 @@ class ScreenReaderService : AccessibilityService() {
             RelationshipProfile.recordInteractionEvidence(this@ScreenReaderService, snapshot)
             if (!prefs.getBoolean("compose_active", false) ||
                 !prefs.getBoolean("deepseek_enabled", false)) {
-                prefs.edit().putString("analysis_state", "complete_local").apply()
+                prefs.edit().putString("analysis_state", if (localResult.isSuccess) AnalysisState.COMPLETE_LOCAL else AnalysisState.COMPLETE_LOCAL_FALLBACK).apply()
                 return@launch
             }
 
-            prefs.edit().putString("analysis_state", "cloud_pending").apply()
+            prefs.edit().putString("analysis_state", AnalysisState.CLOUD_PENDING).apply()
             val cloudResult = runCatching {
                 DeepSeekClient.analyze(this@ScreenReaderService, combinedContext, "reply")
             }
@@ -311,7 +313,7 @@ class ScreenReaderService : AccessibilityService() {
             )
             prefs.edit()
                 .putString("latest_analysis", finalResult)
-                .putString("analysis_state", if (finalResult == localFallback) "complete_local" else "complete")
+                .putString("analysis_state", if (finalResult == localFallback) { if (localResult.isSuccess) AnalysisState.COMPLETE_LOCAL else AnalysisState.COMPLETE_LOCAL_FALLBACK } else AnalysisState.COMPLETE)
                 .putLong("analysis_at", System.currentTimeMillis())
                 .apply()
             sendBroadcast(Intent(ACTION_ANALYSIS_UPDATED).setPackage(packageName))
