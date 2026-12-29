@@ -38,6 +38,10 @@ class CloudMascotView(context: Context) : View(context) {
                 invalidate()
             }
         }
+    var organizing: Boolean = false
+        set(value) { if (field != value) { field = value; contentDescription = if (value) "小云正在整理历史" else if (thinking) "小云朵正在分析" else "小云朵已就绪"; invalidate() } }
+    private var celebrationUntil = 0L
+    fun celebrate() { celebrationUntil = SystemClock.uptimeMillis() + 1100L; invalidate() }
     init { contentDescription = "小云朵已就绪" }
 
     override fun onDraw(canvas: Canvas) {
@@ -45,8 +49,9 @@ class CloudMascotView(context: Context) : View(context) {
         val unit = minOf(width, height) / 108f
         if (unit <= 0f) return
         val t = SystemClock.uptimeMillis()
-        val progress = t / if (thinking) 470.0 else 1100.0
-        val bob = (sin(progress) * if (thinking) 4.0 else 1.4).toFloat()
+        val dancing = t < celebrationUntil
+        val progress = t / (if (dancing) 115.0 else if (thinking || organizing) 470.0 else 1100.0)
+        val bob = (sin(progress) * (if (dancing) 5.0 else if (thinking || organizing) 4.0 else 1.4)).toFloat()
         val blinkPeriod = if (thinking) 2400L else 4700L
         val blink = if (t % blinkPeriod < 150L) 1.1f else 4.6f
         canvas.save()
@@ -56,6 +61,7 @@ class CloudMascotView(context: Context) : View(context) {
         canvas.drawRoundRect(5f, 5f, 103f, 103f, 27f, 27f, paint)
         canvas.save()
         canvas.translate(0f, bob)
+        if (dancing) canvas.rotate((sin(progress) * 7.0).toFloat(),54f,54f)
         paint.color = 0xffdbeeff.toInt()
         canvas.drawPath(cloud, paint)
         paint.color = 0xff273453.toInt()
@@ -65,7 +71,13 @@ class CloudMascotView(context: Context) : View(context) {
         canvas.drawOval(30f, 60f, 39f, 64f, paint)
         canvas.drawOval(69f, 60f, 78f, 64f, paint)
         canvas.restore()
-        if (thinking) {
+        if (organizing) {
+            paint.color = 0xffbce3ff.toInt()
+            canvas.drawRoundRect(32f,85f,76f,90f,2f,2f,paint)
+            paint.color = 0xff5a9aca.toInt()
+            val scan = ((t / 20L) % 34L).toFloat()
+            canvas.drawRoundRect(32f+scan,85f,42f+scan,90f,2f,2f,paint)
+        } else if (thinking) {
             for (i in 0..2) {
                 paint.color = 0xffbce3ff.toInt()
                 paint.alpha = if (i == ((t / 240L) % 3L).toInt()) 255 else 90
@@ -74,7 +86,7 @@ class CloudMascotView(context: Context) : View(context) {
             paint.alpha = 255
         }
         canvas.restore()
-        if (isAttachedToWindow && isShown && windowVisibility == VISIBLE) postInvalidateDelayed(if (thinking) 80L else 160L)
+        if (isAttachedToWindow && isShown && windowVisibility == VISIBLE) postInvalidateDelayed(if (thinking || organizing || dancing) 80L else 160L)
     }
 }
 

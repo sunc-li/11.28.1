@@ -27,6 +27,9 @@
             android:name="libOpenCL.so"
             android:required="false" />
         <activity
+            android:name=".ChatHistoryActivity"
+            android:exported="false" />
+        <activity
             android:name=".PersonalAgentActivity"
             android:exported="false" />
         <activity

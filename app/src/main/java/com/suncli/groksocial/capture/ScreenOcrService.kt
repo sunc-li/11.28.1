@@ -27,6 +27,7 @@ import com.google.mlkit.vision.text.chinese.ChineseTextRecognizerOptions
 import com.suncli.groksocial.accessibility.ChatBubbleClassifier
 import com.suncli.groksocial.accessibility.MessageAttribution
 import com.suncli.groksocial.accessibility.ScreenReaderService
+import com.suncli.groksocial.accessibility.ScreenCaptureGate
 import android.os.SystemClock
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -86,6 +87,7 @@ class ScreenOcrService : Service() {
         imageReader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2)
         imageReader!!.setOnImageAvailableListener({ reader ->
             val image = reader.acquireLatestImage() ?: return@setOnImageAvailableListener
+            if (!ScreenCaptureGate.allowsAnalysis()) { image.close(); return@setOnImageAvailableListener }
             if (System.currentTimeMillis() - lastOcrAt < 900L || !processing.compareAndSet(false, true)) { image.close(); return@setOnImageAvailableListener }
             lastOcrAt = System.currentTimeMillis()
             val scope = ScreenReaderService.currentOcrScope()

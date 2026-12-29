@@ -95,6 +95,7 @@ object LocalAiEngine {
         val profile = RelationshipProfile.loadForContact(context, detectedContact)
         val roadmap = RelationshipRoadmap.evaluate(profile.relationStage, chatContext)
         val treePlan = RelationshipTree.plan(roadmap.phase, chatContext, RelationshipProgressStore.load(context, detectedContact))
+        val reviewNote = if (sourcePackage.isNotBlank() && detectedContact.isNotBlank()) ChatHistoryStore.reviewNote(context, ChatHistoryStore.Scope(sourcePackage, detectedContact)) else ""
         val explicitBoundary = roadmap.phase == RelationshipRoadmap.Phase.PAUSE ||
             messages.filter { it.sender == "对方" }.takeLast(5).any { intent(it.text) == Intent.BOUNDARY }
         var modelFallbackReason: String? = null
@@ -110,6 +111,7 @@ object LocalAiEngine {
                 appendLine("阶段任务（双方确认才推进）：${roadmap.recommendation.take(if (light) 65 else 230)}")
                 treePlan.currentTopic?.let { appendLine("最新对话相关分支：${it.title}。结合当前真实反馈继续，不背模板。") }
                 treePlan.nextTopic?.let { appendLine("待聊清：${it.title}；${it.question.take(if (light) 35 else 90)}。先回应最新话，不硬切话题。") }
+                if (reviewNote.isNotBlank()) appendLine("本人确认的该联系人复盘（只作沟通参考）：" + reviewNote.take(if (light) 75 else 350))
                 if (personal.isNotBlank()) {
                     appendLine("本人已确认且允许用于建议的记忆（仅作理解和语气参考；不主动披露私人事实）：")
                     appendLine(personal)

@@ -53,6 +53,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import com.suncli.groksocial.accessibility.ScreenReaderService
+import com.suncli.groksocial.accessibility.ScreenCaptureGate
 import com.suncli.groksocial.capture.ScreenOcrService
 import com.suncli.groksocial.capture.LiveSpeechService
 import com.suncli.groksocial.ai.LocalAiEngine
@@ -196,6 +197,7 @@ private fun GrokSocialApp(requestScreenCapture: Boolean = false) {
     ) { result ->
         val launchedFromOverlay = requestScreenCapture
         if (result.resultCode == android.app.Activity.RESULT_OK && result.data != null) {
+            ScreenCaptureGate.enable()
             val captureIntent = Intent(context, ScreenOcrService::class.java).apply {
                 putExtra(ScreenOcrService.EXTRA_RESULT_CODE, result.resultCode)
                 putExtra(ScreenOcrService.EXTRA_RESULT_DATA, result.data)
@@ -329,6 +331,7 @@ private fun GrokSocialApp(requestScreenCapture: Boolean = false) {
                                 Button(onClick = { selectedSection = "floating" }, modifier = Modifier.fillMaxWidth()) { Text("悬浮助手与权限设置") }
                                 Button(onClick = { selectedSection = "cloud" }, modifier = Modifier.fillMaxWidth()) { Text("DeepSeek 模型与费用控制") }
                                 Button(onClick = { context.startActivity(Intent(context, PersonalAgentActivity::class.java)) }, modifier = Modifier.fillMaxWidth()) { Text("我的智能体 · 长期记忆") }
+                                 OutlinedButton(onClick = { context.startActivity(Intent(context, ChatHistoryActivity::class.java)) }, modifier = Modifier.fillMaxWidth()) { Text("聊天历史与互动复盘") }
                                  OutlinedButton(onClick = { context.startActivity(Intent(context, PersonalAgentActivity::class.java).putExtra("practice", true)) }, modifier = Modifier.fillMaxWidth()) { Text("情感沟通陪练") }
                                  Button(onClick = { selectedSection = "profile" }, modifier = Modifier.fillMaxWidth()) { Text("人设、联系人档案与军师对话") }
                                 Button(onClick = { selectedSection = "status" }, modifier = Modifier.fillMaxWidth()) { Text("识别状态与本机内容") }
@@ -502,7 +505,7 @@ private fun GrokSocialApp(requestScreenCapture: Boolean = false) {
                             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Text("权限说明", style = MaterialTheme.typography.titleMedium)
                                 Text("无障碍：读取聊天应用向 Android 开放的文字。")
-                                Text("悬浮窗：在其他应用上方显示分析面板。")
+                                Text("悬浮窗：右侧小云朵入口，点开展开，再手动开启聊天识别。")
                                 Text("OCR：可选的屏幕识别；仅本地识别文字，不会单独触发云端分析。")
                             }
                         }

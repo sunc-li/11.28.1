@@ -16,6 +16,9 @@ import com.suncli.groksocial.ai.DeepSeekClient
 import android.util.Log
 import com.suncli.groksocial.ai.LocalAiEngine
 import com.suncli.groksocial.ai.LocalModelRuntime
+import com.suncli.groksocial.ai.ChatHistoryCore
+import com.suncli.groksocial.ai.ChatHistoryStore
+import com.suncli.groksocial.ai.HistoryMessage
 import com.suncli.groksocial.ai.CoachReplyContract
 import kotlinx.coroutines.withTimeoutOrNull
 import com.suncli.groksocial.ai.RelationshipProfile
@@ -53,7 +56,8 @@ class ScreenReaderService : AccessibilityService() {
         val top: Int,
         val right: Int,
         val bottom: Int,
-        val attribution: MessageAttribution.Result
+        val attribution: MessageAttribution.Result,
+        val visibleTime: String = ""
     )
 
     private data class UiState(
@@ -142,6 +146,7 @@ class ScreenReaderService : AccessibilityService() {
     }
 
     private fun clearCapture(prefs: android.content.SharedPreferences, reason: String) {
+        ChatHistoryStore.stop()
         ocrScope = null
         lastSnapshot = ""
         lastDraft = ""
@@ -166,6 +171,11 @@ class ScreenReaderService : AccessibilityService() {
     /** Polling is intentional: some chat apps update their tree without a useful event. */
     private fun captureActiveWindow(eventPackage: String = "") {
         val prefs = getSharedPreferences("local_screen_context", MODE_PRIVATE)
+        if (!ScreenCaptureGate.canRead()) {
+            if (lastSnapshot.isNotBlank() || prefs.getString("latest_text", "").orEmpty().isNotBlank() || prefs.getString("capture_state", "") != "聊天识别已暂停；展开小云并主动开启")
+                clearCapture(prefs, "聊天识别已暂停；展开小云并主动开启")
+            return
+        }
         if (getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == true) {
             clearCapture(prefs, "屏幕已锁定；解锁后自动恢复聊天文字读取")
             return
@@ -186,6 +196,7 @@ class ScreenReaderService : AccessibilityService() {
 
         // Only capture the explicitly supported chat apps. Do not collect unrelated screens.
         if (ChatAppAdapter.resolve(sourcePackage) == null) {
+            ChatHistoryStore.stop()
             ocrScope = null
             if (sourcePackage != lastSourcePackage) {
                 lastSourcePackage = sourcePackage
@@ -212,6 +223,7 @@ class ScreenReaderService : AccessibilityService() {
         }
 
         if (sourcePackage != lastSourcePackage) {
+            ChatHistoryStore.active()?.let { if (it.source != sourcePackage) ChatHistoryStore.stop() }
             ocrScope = null
             lastSourcePackage = sourcePackage
             lastSnapshot = ""
@@ -276,6 +288,8 @@ class ScreenReaderService : AccessibilityService() {
         }
 
         val (chatLines, contactName) = collectChatLines(root, prefs, uiState.composerTop)
+        val historyScope = ChatHistoryStore.Scope(sourcePackage, contactName)
+        ChatHistoryStore.stopIfDifferent(historyScope)
         val oldScope = ocrScope
         if (oldScope != null && (oldScope.sourcePackage != sourcePackage ||
                 oldScope.windowId != root.windowId || oldScope.contact != contactName)) {
@@ -299,6 +313,29 @@ class ScreenReaderService : AccessibilityService() {
         val header = "[聊天应用包名] $sourcePackage\n" +
             (if (contactName.isNotBlank()) "[当前聊天对象] $contactName\n" else "")
         val snapshot = if (transcript.isBlank()) "" else header + transcript.takeLast(8800)
+        if (ScreenCaptureGate.historyPaused) {
+            // Scrolling old messages must never drive live suggestions, cloud calls or one-tap replies.
+            ocrScope = null
+            analysisGeneration++; idleGeneration++
+            analysisJob?.cancel(); idleJob?.cancel()
+            mainHandler.removeCallbacks(idleCheck)
+            val count = if (ChatHistoryStore.active() == historyScope && contactName.isNotBlank() && uiState.composerTop != null) {
+                val now = System.currentTimeMillis()
+                ChatHistoryStore.record(this, historyScope, chatLines.map {
+                    HistoryMessage(it.attribution.sender.label, normalizeChatText(it.text), it.visibleTime, now)
+                })
+            } else 0
+            lastSnapshot = ""
+            prefs.edit().putString("latest_text", "").putString("latest_analysis", "")
+                .putString("latest_ocr_text", "").putString("idle_openers", "")
+                .putBoolean("compose_active", false).putBoolean("input_focused", false)
+                .putInt("ocr_message_candidates", 0)
+                .putString("analysis_state", AnalysisState.IDLE)
+                .putInt("history_count", if (count > 0) count else prefs.getInt("history_count", 0))
+                .putString("capture_state", if (ChatHistoryStore.active() != null) "正在整理可见历史；实时建议暂停" else "历史整理已停止；回到最新消息后手动恢复")
+                .apply()
+            return
+        }
         val scope = if (contactName.isNotBlank() && uiState.composerTop != null)
             CaptureScope(sourcePackage, root.windowId, contactName, snapshot, uiState.composerTop)
             else null
@@ -377,7 +414,7 @@ class ScreenReaderService : AccessibilityService() {
         snapshot: String,
         prefs: android.content.SharedPreferences
     ) {
-        if (snapshot.isBlank()) return
+        if (snapshot.isBlank() || !ScreenCaptureGate.allowsAnalysis()) return
         val generation = ++analysisGeneration
         analysisJob?.cancel()
         prefs.edit()
@@ -389,7 +426,7 @@ class ScreenReaderService : AccessibilityService() {
             // Coalesce accessibility-event bursts. Capture may poll every 2 seconds,
             // but model inference should wait for a stable snapshot.
             delay(1_400L)
-            if (generation != analysisGeneration) return@launch
+            if (generation != analysisGeneration || !ScreenCaptureGate.allowsAnalysis()) return@launch
             // Local reasoning is allowed whenever chat text is available.
             // compose_active is checked only before the optional paid cloud enhancement.
             // Merge the two vertically ordered views by their shared message lines.
@@ -443,7 +480,7 @@ class ScreenReaderService : AccessibilityService() {
                 this@ScreenReaderService, combinedContext,
                 prefs.getString("contact_display_name", "").orEmpty()
             )
-            if (!LatestMessageGate.canReply(combinedContext) || !prefs.getBoolean("compose_active", false) ||
+            if (!ScreenCaptureGate.allowsAnalysis() || !LatestMessageGate.canReply(combinedContext) || !prefs.getBoolean("compose_active", false) ||
                 !prefs.getBoolean("deepseek_enabled", false)) {
                 prefs.edit().putString("analysis_state", if (localResult.isSuccess) AnalysisState.COMPLETE_LOCAL else AnalysisState.COMPLETE_LOCAL_FALLBACK).apply()
                 return@launch
@@ -488,6 +525,7 @@ class ScreenReaderService : AccessibilityService() {
     private fun collectChatLines(root: AccessibilityNodeInfo, prefs: android.content.SharedPreferences, composerTop: Int?): Pair<List<ChatLine>, String> {
         val found = mutableListOf<ChatLine>()
         val headerCandidates = mutableListOf<ChatLine>()
+        val timeLabels = mutableListOf<Pair<Int, String>>()
         val metrics = realDisplayMetrics()
         val width = metrics.widthPixels
         val height = metrics.heightPixels
@@ -507,7 +545,19 @@ class ScreenReaderService : AccessibilityService() {
                     raw.isBlank() && desc.length in 2..120 -> desc
                     else -> ""
                 }
-                if (value.isNotBlank() && !looksSensitive(value) && !isUiChrome(value) && !isAssistantOverlayText(value)) {
+                var timestampNode = false
+                if (value.isNotBlank() && ChatHistoryCore.isVisibleTimeLabel(value)) {
+                    val timeBounds = Rect()
+                    node.getBoundsInScreen(timeBounds)
+                    val centerX = (timeBounds.left + timeBounds.right) / 2
+                    if (kotlin.math.abs(centerX - width / 2) <= width * 0.15f &&
+                        timeBounds.top >= height * 0.14f && timeBounds.bottom <= (composerTop ?: (height * 0.82f).toInt())) {
+                        timestampNode = true
+                        if (timeLabels.none { kotlin.math.abs(it.first - timeBounds.top) <= 12 && it.second == value })
+                            timeLabels.add(timeBounds.top to value)
+                    }
+                }
+                if (value.isNotBlank() && !timestampNode && !looksSensitive(value) && !isUiChrome(value) && !isAssistantOverlayText(value)) {
                     val bounds = Rect()
                     runCatching { node.getBoundsInScreen(bounds) }
                     if (bounds.width() > 0 && bounds.height() > 0) {
@@ -597,7 +647,8 @@ class ScreenReaderService : AccessibilityService() {
             .filter { it.text.length in 2..24 }
             .sortedWith(compareBy<ChatLine> { it.top }.thenBy { kotlin.math.abs((it.left + it.right) / 2 - width / 2) })
             .firstOrNull()?.text.orEmpty()
-        return corrected to contact
+        val timed = corrected.map { line -> line.copy(visibleTime = timeLabels.filter { it.first < line.top }.maxByOrNull { it.first }?.second.orEmpty()) }
+        return timed to contact
     }
 
     private data class WeChatWindowInspection(
@@ -719,7 +770,7 @@ class ScreenReaderService : AccessibilityService() {
             "正在结合刚才的聊天内容", "分析模式", "局势判断", "节奏建议",
             "首选回复", "轻松备选", "直接备选", "一句话拆解",
             "表达策略", "情绪价值", "人设一致性", "互动投入",
-            "关系阶段", "阶段话题", "复制阶段话题", "标记已聊清", "讨论进度", "识别统计", "本地军师", "本地识别待确认"
+            "关系阶段", "阶段话题", "复制阶段话题", "标记已聊清", "讨论进度", "历史整理", "聊天识别", "小云聊天", "识别统计", "本地军师", "本地识别待确认"
         )
         return markers.any { it.lowercase() in v }
     }
@@ -867,7 +918,7 @@ class ScreenReaderService : AccessibilityService() {
             service.mainHandler.post {
                 if (service.destroyed) return@post
                 val prefs = service.getSharedPreferences("local_screen_context", MODE_PRIVATE)
-                if (!prefs.getBoolean("manual_screen_recognition", false)) return@post
+                if (!ScreenCaptureGate.allowsAnalysis() || !prefs.getBoolean("manual_screen_recognition", false)) return@post
                 service.safeCaptureActiveWindow()
                 if (!CaptureScope.accepts(scope, service.ocrScope, frameAt, android.os.SystemClock.elapsedRealtime())) return@post
                 if (text == prefs.getString("latest_ocr_text", "")) return@post
@@ -892,7 +943,7 @@ class ScreenReaderService : AccessibilityService() {
         }
 
         fun fillFocusedInput(context: android.content.Context, text: String): Boolean =
-            activeInstance?.let { runCatching { it.fillInput(text) }.getOrDefault(false) } ?: false
+            if (ScreenCaptureGate.allowsAnalysis()) activeInstance?.let { runCatching { it.fillInput(text) }.getOrDefault(false) } ?: false else false
 
         /** Ask the single analysis owner to include the newest OCR supplement. */
         /** Re-read the active accessibility tree after a sender override changes. */

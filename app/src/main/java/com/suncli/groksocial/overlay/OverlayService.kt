@@ -26,6 +26,8 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.core.app.NotificationCompat
 import com.suncli.groksocial.accessibility.ScreenReaderService
+import com.suncli.groksocial.accessibility.ScreenCaptureGate
+import com.suncli.groksocial.ai.ChatHistoryStore
 import com.suncli.groksocial.accessibility.AnalysisState
 import com.suncli.groksocial.ai.LocalModelRuntime
 import com.suncli.groksocial.CloudMascotView
@@ -46,6 +48,15 @@ class OverlayService : Service() {
     private var params: WindowManager.LayoutParams? = null
     private var collapsed = false
     private var expandedHeight = 0
+    private var expandedWidth = 0
+    private var expandedX = 0
+    private var expandedY = 0
+    private var expandedHeader: LinearLayout? = null
+    private var collapsedCloud: CloudMascotView? = null
+    private var captureToggle: Button? = null
+    private var historyToggle: Button? = null
+    private var resumeButton: Button? = null
+    private var lastCompletedAnalysis = 0L
     private val handler = Handler(Looper.getMainLooper())
     private var lastRenderedSuggestions = ""
     private var screenRecognitionButton: Button? = null
@@ -60,12 +71,16 @@ class OverlayService : Service() {
     private val refresh = object : Runnable {
         override fun run() {
             val prefs = getSharedPreferences("local_screen_context", MODE_PRIVATE)
-            val analysis = prefs.getString("latest_analysis", "").orEmpty()
-            val idle = prefs.getString("idle_openers", "").orEmpty()
+            val analysis = if (ScreenCaptureGate.allowsAnalysis()) prefs.getString("latest_analysis", "").orEmpty() else ""
+            val idle = if (ScreenCaptureGate.allowsAnalysis()) prefs.getString("idle_openers", "").orEmpty() else ""
             val mode = prefs.getString("suggestion_mode", "reply").orEmpty()
             val inputFocused = prefs.getBoolean("input_focused", false)
             val recognitionOn = prefs.getBoolean("manual_screen_recognition", false)
             val reauthorizeOcr = prefs.getBoolean("ocr_reauthorization_needed", false)
+            captureToggle?.text = if (ScreenCaptureGate.enabled) "关闭聊天识别" else "开启聊天识别"
+            val scanning = ChatHistoryStore.active() != null
+            historyToggle?.text = if (scanning) "停止历史整理" else "开始历史整理"
+            resumeButton?.visibility = if (ScreenCaptureGate.historyPaused && !scanning) View.VISIBLE else View.GONE
             screenRecognitionButton?.text = when {
                 recognitionOn -> "关闭截图识别"
                 reauthorizeOcr -> "重新授权截图"
@@ -87,8 +102,20 @@ class OverlayService : Service() {
             val actualAnalysis = analysisStartedAt > 0L && analysisAge in 0L..60_000L &&
                 (state == AnalysisState.LOCAL_RUNNING || state == AnalysisState.CLOUD_PENDING ||
                     (state == AnalysisState.LOCAL_READY && LocalModelRuntime.state.value.status == LocalModelRuntime.Status.GENERATING))
-            mascot?.thinking = actualAnalysis
+            mascot?.thinking = actualAnalysis && ScreenCaptureGate.allowsAnalysis()
+            collapsedCloud?.thinking = actualAnalysis && ScreenCaptureGate.allowsAnalysis()
+            mascot?.organizing = scanning
+            collapsedCloud?.organizing = scanning
+            val completedAt = prefs.getLong("analysis_at", 0L)
+            if (actualAnalysis.not() && ScreenCaptureGate.enabled && completedAt > lastCompletedAnalysis && lastCompletedAnalysis > 0L) {
+                mascot?.celebrate(); collapsedCloud?.celebrate()
+            }
+            if (completedAt > lastCompletedAnalysis) lastCompletedAnalysis = completedAt
             val text = when {
+                scanning -> "历史整理中：${prefs.getInt("history_count", 0)} 条可见消息；请从上往下慢慢翻。不会分析或上传过去的消息。"
+                ScreenCaptureGate.historyPaused -> "历史整理已暂停。回到聊天最新消息后，再点恢复实时建议。"
+                !ScreenCaptureGate.enabled -> "小云等待你的指示。不开启聊天识别也可以和小云文字或语音聊天。"
+                !ScreenCaptureGate.canRead() -> "小云已收起，暂不读取屏幕。"
                 analysis.isNotBlank() -> analysis
                 !prefs.getString("latest_text", null).isNullOrBlank() && !composeActive ->
                     "已读取到聊天内容，正在本地分析；云端增强仅在输入框和键盘就绪时触发。"
@@ -104,7 +131,7 @@ class OverlayService : Service() {
             val marks = RelationshipProgressStore.load(this@OverlayService, detectedContact)
             val plan = RelationshipTree.plan(roadmap.phase, chat, marks)
             val latestIncoming = chat.lineSequence().lastOrNull { it.startsWith("对方：") || it.startsWith("我：") || it.startsWith("未知：") }.orEmpty()
-            stageCandidate = if (detectedContact.isNotBlank() && latestIncoming.startsWith("对方：")) plan.nextTopic else null
+            stageCandidate = if (ScreenCaptureGate.allowsAnalysis() && detectedContact.isNotBlank() && latestIncoming.startsWith("对方：")) plan.nextTopic else null
             stageContact = detectedContact
             stageTopicText?.text = if (detectedContact.isBlank()) "关系阶段：联系人未确认"
                 else "关系阶段：${roadmap.step.label} · 讨论进度 ${plan.confirmedCount}/${plan.totalCount}\n" +
@@ -153,6 +180,7 @@ class OverlayService : Service() {
             elevation = dp(10).toFloat()
         }
         val header = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        expandedHeader = header
         val title = TextView(this).apply {
             text = "军师 · 实时建议"
             textSize = 13f
@@ -165,6 +193,7 @@ class OverlayService : Service() {
         val correctionButton = Button(this).apply {
             text = "纠正归属"; textSize = 10f; minWidth = dp(62); setPadding(0, 0, 0, 0)
             setOnClickListener {
+                if (!ScreenCaptureGate.allowsAnalysis()) return@setOnClickListener
                 val prefs = getSharedPreferences("local_screen_context", MODE_PRIVATE)
                 val latestLine = prefs.getString("latest_text", "").orEmpty()
                     .lineSequence().map { it.trim() }.lastOrNull { it.isNotBlank() }.orEmpty()
@@ -246,6 +275,11 @@ class OverlayService : Service() {
         header.addView(close, LinearLayout.LayoutParams(dp(38), dp(36)))
         root.addView(header)
         attachDrag(header)
+        collapsedCloud = CloudMascotView(this).apply {
+            contentDescription = "展开小云军师"; isClickable = true; visibility = View.GONE
+            setOnClickListener { setCollapsed(false) }
+        }
+        root.addView(collapsedCloud, LinearLayout.LayoutParams(-1, -1))
         val voiceCoach = Button(this).apply {
             text = "语音问军师"
             textSize = 12f
@@ -263,6 +297,61 @@ class OverlayService : Service() {
         }
         body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         body!!.addView(voiceCoach, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(32)))
+        val controls = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val chatButton = Button(this).apply {
+            text = "和小云聊天"; textSize = 10f
+            setOnClickListener {
+                startActivity(Intent(this@OverlayService, com.suncli.groksocial.PersonalAgentActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            }
+        }
+        captureToggle = Button(this).apply {
+            textSize = 10f; text = "开启聊天识别"
+            setOnClickListener {
+                val prefs = getSharedPreferences("local_screen_context", MODE_PRIVATE)
+                if (ScreenCaptureGate.enabled) {
+                    ScreenCaptureGate.disable()
+                    prefs.edit().putBoolean("manual_screen_recognition", false)
+                        .putString("latest_text", "").putString("latest_analysis", "").putString("idle_openers", "")
+                        .putString("latest_ocr_text", "").putString("ocr_state","聊天识别已关闭")
+                        .putBoolean("compose_active", false).apply()
+                    stopService(Intent(this@OverlayService, com.suncli.groksocial.capture.ScreenOcrService::class.java))
+                } else ScreenCaptureGate.enable()
+                ScreenReaderService.requestCapture()
+            }
+        }
+        controls.addView(chatButton, LinearLayout.LayoutParams(0, dp(36), 1f))
+        controls.addView(captureToggle, LinearLayout.LayoutParams(0, dp(36), 1f))
+        body!!.addView(controls)
+        historyToggle = Button(this).apply {
+            text = "开始历史整理"; textSize = 10f
+            setOnClickListener {
+                val p = getSharedPreferences("local_screen_context", MODE_PRIVATE)
+                if (ChatHistoryStore.active() != null) {
+                    ChatHistoryStore.stop()
+                    ScreenReaderService.requestCapture()
+                    return@setOnClickListener
+                }
+                val source = p.getString("source_package","").orEmpty()
+                val contact = p.getString("contact_display_name","").orEmpty()
+                if (!ScreenCaptureGate.enabled || source.isBlank() || contact.isBlank() || p.getInt("accessibility_message_candidates",0) <= 0) {
+                    Toast.makeText(this@OverlayService, "先开启聊天识别并确认当前联系人", Toast.LENGTH_SHORT).show()
+                    return@setOnClickListener
+                }
+                val scope = ChatHistoryStore.Scope(source,contact)
+                if (ChatHistoryStore.start(scope)) {
+                    ScreenCaptureGate.pauseForHistory()
+                    p.edit().putString("latest_analysis","").putString("idle_openers","").putInt("history_count",ChatHistoryStore.load(this@OverlayService,scope).size).putBoolean("compose_active",false).apply()
+                    ScreenReaderService.requestCapture()
+                    Toast.makeText(this@OverlayService, "仅整理此联系人可见消息，请从旧到新翻阅", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+        resumeButton = Button(this).apply {
+            text = "回到最新消息后恢复"; textSize = 10f; visibility = View.GONE
+            setOnClickListener { ScreenCaptureGate.resumeLive(); ScreenReaderService.requestCapture() }
+        }
+        body!!.addView(historyToggle, LinearLayout.LayoutParams(-1,dp(32)))
+        body!!.addView(resumeButton, LinearLayout.LayoutParams(-1,dp(32)))
         val hint = TextView(this).apply {
             text = "面板外可直接操作底层应用 · 拖右下角可调整大小"
             textSize = 10f; setTextColor(0xCCFFFFFF.toInt()); setPadding(dp(4), 0, 0, dp(4))
@@ -326,8 +415,8 @@ class OverlayService : Service() {
 
         val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY else WindowManager.LayoutParams.TYPE_PHONE
-        val initialWidth = (screenWidth * 0.72f).toInt().coerceAtMost(screenWidth - dp(16))
-        val initialHeight = dp(200).coerceAtMost((screenHeight * 0.36f).toInt())
+        val initialWidth = (screenWidth * 0.88f).toInt().coerceAtMost(screenWidth - dp(16))
+        val initialHeight = dp(340).coerceAtMost((screenHeight * 0.48f).toInt())
         expandedHeight = initialHeight
         val lp = WindowManager.LayoutParams(
             initialWidth, initialHeight, type,
@@ -346,6 +435,8 @@ class OverlayService : Service() {
         try {
             windowManager?.addView(root, lp)
             getSharedPreferences("local_screen_context", MODE_PRIVATE).edit().putString("overlay_state", "running").apply()
+            ScreenCaptureGate.disable()
+            setCollapsed(true)
         } catch (error: Exception) {
             Log.e("GrokSocial", "Unable to attach overlay window", error)
             panel = null
@@ -399,21 +490,36 @@ class OverlayService : Service() {
     }
 
     private fun setCollapsed(value: Boolean) {
+        if (collapsed == value) return
         collapsed = value
+        ScreenCaptureGate.setExpanded(!value)
         body?.visibility = if (value) View.GONE else View.VISIBLE
+        expandedHeader?.visibility = if (value) View.GONE else View.VISIBLE
+        collapsedCloud?.visibility = if (value) View.VISIBLE else View.GONE
         panel?.let { view ->
             params?.let { lp ->
+                val density = resources.displayMetrics.density
+                val size = (56 * density).toInt()
                 if (value) {
-                    expandedHeight = lp.height
-                    lp.height = (48 * resources.displayMetrics.density).toInt()
+                    expandedWidth = lp.width; expandedHeight = lp.height; expandedX = lp.x; expandedY = lp.y
+                    view.setPadding(0,0,0,0); view.background = null
+                    lp.width = size; lp.height = size
+                    lp.gravity = Gravity.TOP or Gravity.RIGHT
+                    lp.x = (4*density).toInt(); lp.y = expandedY.coerceIn(0, (resources.displayMetrics.heightPixels-size).coerceAtLeast(0))
                 } else {
-                    lp.height = expandedHeight.coerceAtLeast((112 * resources.displayMetrics.density).toInt())
+                    lp.width = expandedWidth.coerceAtLeast((230*density).toInt())
+                    lp.height = expandedHeight.coerceAtLeast((240*density).toInt())
+                    lp.gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+                    lp.x = expandedX; lp.y = expandedY.coerceAtLeast(0)
+                    view.setPadding((10*density).toInt(),(6*density).toInt(),(10*density).toInt(),(7*density).toInt())
+                    view.background = GradientDrawable().apply { setColor(0x99303038.toInt()); cornerRadius = 16*density; setStroke(density.toInt().coerceAtLeast(1), 0x77FFFFFF) }
                 }
                 runCatching { windowManager?.updateViewLayout(view, lp) }
             }
         }
-        collapseButtonView?.text = if (value) "展开" else "收起"
-        collapseButtonView?.setOnClickListener { setCollapsed(!collapsed) }
+        collapseButtonView?.text = "收起"
+        collapseButtonView?.setOnClickListener { setCollapsed(true) }
+        ScreenReaderService.requestCapture()
     }
 
     private fun renderSuggestions(raw: String, inputFocused: Boolean, titleText: String) {
@@ -488,6 +594,8 @@ class OverlayService : Service() {
 
     override fun onDestroy() {
         handler.removeCallbacks(refresh)
+        ScreenCaptureGate.disable()
+        stopService(Intent(this, com.suncli.groksocial.capture.ScreenOcrService::class.java))
         panel?.let { view -> runCatching { windowManager?.removeView(view) } }
         panel = null; content = null; body = null; suggestions = null; screenRecognitionButton = null; mascot = null; collapseButtonView = null; params = null; windowManager = null
         getSharedPreferences("local_screen_context", MODE_PRIVATE).edit()
