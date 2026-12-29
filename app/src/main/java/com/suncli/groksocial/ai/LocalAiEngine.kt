@@ -71,7 +71,7 @@ object LocalAiEngine {
                 appendLine("将事实、推测和未知分开，使用简体中文，回复自然且尊重边界。")
             }
             try {
-                val generated = LocalModelRuntime.generate(prompt, detectedContact.ifBlank { "unknown-contact" })
+                val generated = LocalModelRuntime.generate(prompt, detectedContact.ifBlank { "unknown-${System.nanoTime()}" })
                 if (generated.isNotBlank()) return generated
                 modelFallbackReason = "模型返回空内容"
             } catch (cancelled: CancellationException) {
