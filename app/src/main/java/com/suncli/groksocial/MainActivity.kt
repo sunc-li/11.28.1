@@ -134,7 +134,6 @@ private fun GrokSocialApp(requestScreenCapture: Boolean = false) {
                             }
                         }
                         require(temporary.isFile && temporary.length() > 0L) { "模型文件复制后为空" }
-                        if (destination.exists()) require(destination.delete()) { "无法替换旧模型文件" }
                         Files.move(temporary.toPath(), destination.toPath(), StandardCopyOption.REPLACE_EXISTING)
                     }
                     LocalModelRuntime.load(context, destination, useGpu = false)
