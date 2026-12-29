@@ -55,7 +55,7 @@ class OverlayService : Service() {
 
             val relationship = RelationshipProfile.load(this@OverlayService)
             val detectedContact = prefs.getString("contact_display_name", "").orEmpty()
-            val visibleContact = detectedContact.ifBlank { relationship.contactName.ifBlank { "正在识别…" } }
+            val visibleContact = detectedContact.ifBlank { "正在识别…" }
             val captureState = prefs.getString("capture_state", "等待读取当前聊天窗口").orEmpty()
             val accessibilityCount = prefs.getInt("accessibility_message_candidates", 0)
             val ocrCount = prefs.getInt("ocr_message_candidates", 0)
@@ -66,7 +66,7 @@ class OverlayService : Service() {
             val text = when {
                 analysis.isNotBlank() -> analysis
                 !prefs.getString("latest_text", null).isNullOrBlank() && !composeActive ->
-                    "已读取到聊天内容。请点入聊天输入框并弹出键盘，军师才会开始分析；目前没有调用云端模型。"
+                    "已读取到聊天内容，正在本地分析；云端增强仅在输入框和键盘就绪时触发。"
                 !prefs.getString("latest_text", null).isNullOrBlank() && analysisAge > 30_000L ->
                     "分析超过30秒仍未完成。请检查网络、DeepSeek API Key 和输入框权限，然后重新触发分析。"
                 !prefs.getString("latest_text", null).isNullOrBlank() ->

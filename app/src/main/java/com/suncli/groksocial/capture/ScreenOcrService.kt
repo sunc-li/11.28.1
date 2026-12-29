@@ -26,6 +26,8 @@ import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.chinese.ChineseTextRecognizerOptions
 import com.suncli.groksocial.accessibility.ChatBubbleClassifier
 import com.suncli.groksocial.accessibility.MessageAttribution
+import com.suncli.groksocial.accessibility.ScreenReaderService
+import android.os.SystemClock
 import java.util.concurrent.atomic.AtomicBoolean
 
 /** User-consented screen OCR. Android displays its own screen-capture indicator. */
@@ -37,8 +39,6 @@ class ScreenOcrService : Service() {
     private var handler: Handler? = null
     private val processing = AtomicBoolean(false)
     private var lastOcrAt = 0L
-    private var lastOcrSnapshot = ""
-    private var lastOcrAnalysisAt = 0L
     private val recognizer by lazy {
         TextRecognition.getClient(ChineseTextRecognizerOptions.Builder().build())
     }
@@ -80,6 +80,9 @@ class ScreenOcrService : Service() {
             val image = reader.acquireLatestImage() ?: return@setOnImageAvailableListener
             if (System.currentTimeMillis() - lastOcrAt < 900L || !processing.compareAndSet(false, true)) { image.close(); return@setOnImageAvailableListener }
             lastOcrAt = System.currentTimeMillis()
+            val scope = ScreenReaderService.currentOcrScope()
+            if (scope == null) { image.close(); processing.set(false); return@setOnImageAvailableListener }
+            val frameAt = SystemClock.elapsedRealtime()
             try {
                 val plane = image.planes[0]
                 val pixelStride = plane.pixelStride
@@ -93,20 +96,10 @@ class ScreenOcrService : Service() {
                 image.close()
                 recognizer.process(InputImage.fromBitmap(bitmap, 0))
                     .addOnSuccessListener { result ->
-                        val screenWidth = resources.displayMetrics.widthPixels
-                        val screenHeight = resources.displayMetrics.heightPixels
+                        val screenWidth = width
+                        val screenHeight = height
                         val allLines = result.textBlocks.flatMap { it.lines }
-                        val contactCandidate = allLines
-                            .filter { line ->
-                                val box = line.boundingBox
-                                val value = line.text.trim()
-                                box != null && box.top < screenHeight * 0.17f &&
-                                    value.length in 2..24 &&
-                                    !isCoachOverlayText(value) &&
-                                    value !in setOf("微信", "消息", "返回", "聊天", "通讯录", "发现", "设置")
-                            }
-                            .sortedBy { it.boundingBox?.top ?: Int.MAX_VALUE }
-                            .firstOrNull()?.text?.trim().orEmpty()
+                            .sortedWith(compareBy({ it.boundingBox?.top ?: Int.MAX_VALUE }, { it.boundingBox?.left ?: Int.MAX_VALUE }))
                         val directionalLines = allLines.mapNotNull { line ->
                                 val value = line.text.trim()
                                 val bounds = line.boundingBox
@@ -114,7 +107,7 @@ class ScreenOcrService : Service() {
                                     value == "复制" || value == "填入" ||
                                     !ChatBubbleClassifier.ocrLineAllowed(
                                         value, bounds.left, bounds.top, bounds.right, bounds.bottom,
-                                        screenWidth, screenHeight
+                                        screenWidth, screenHeight, scope.composerTop
                                     )) {
                                     null
                                 } else {
@@ -124,24 +117,8 @@ class ScreenOcrService : Service() {
                                     "${attribution.sender.label}：$value"
                                 }
                             }
-                        val text = directionalLines.distinct().joinToString("\n")
-                        if (text.isNotBlank() && text != lastOcrSnapshot) {
-                            lastOcrSnapshot = text
-                            val prefs = getSharedPreferences("local_screen_context", MODE_PRIVATE)
-                            val edit = prefs.edit().putString("latest_ocr_text", text)
-                                .putInt("ocr_message_candidates", directionalLines.size)
-                                .putLong("ocr_at", System.currentTimeMillis())
-                                .putString("suggestion_mode", "reply")
-                            if (contactCandidate.isNotBlank()) edit.putString("contact_display_name", contactCandidate)
-                            edit.apply()
-                            // OCR is input only. Re-analyze at a bounded cadence so
-                            // tiny OCR fluctuations cannot cancel every pending inference.
-                            val now = System.currentTimeMillis()
-                            if (now - lastOcrAnalysisAt >= 5_000L) {
-                                lastOcrAnalysisAt = now
-                                com.suncli.groksocial.accessibility.ScreenReaderService.requestReanalysis()
-                            }
-                        }
+                        val text = directionalLines.takeLast(60).joinToString("\n")
+                        ScreenReaderService.acceptOcr(scope, text, directionalLines.size, frameAt)
                     }
                     .addOnCompleteListener {
                         bitmap.recycle()

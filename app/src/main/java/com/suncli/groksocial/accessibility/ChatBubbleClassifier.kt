@@ -17,7 +17,8 @@ object ChatBubbleClassifier {
         val clickable: Boolean,
         val editable: Boolean,
         val contentDescriptionOnly: Boolean,
-        val semanticPath: String
+        val semanticPath: String,
+        val chatBottom: Int? = null
     )
 
     data class Decision(val accepted: Boolean, val reason: String)
@@ -41,7 +42,7 @@ object ChatBubbleClassifier {
         if (c.screenWidth <= 0 || c.screenHeight <= 0 || c.right <= c.left || c.bottom <= c.top)
             return Decision(false, "invalid-bounds")
         val topLimit = (c.screenHeight * 0.14f).toInt()
-        val bottomLimit = (c.screenHeight * 0.82f).toInt()
+        val bottomLimit = c.chatBottom?.coerceIn(topLimit, c.screenHeight) ?: (c.screenHeight * 0.82f).toInt()
         if (c.top < topLimit || c.bottom > bottomLimit) return Decision(false, "outside-chat-band")
         val width = c.right - c.left
         val height = c.bottom - c.top
@@ -54,7 +55,7 @@ object ChatBubbleClassifier {
             return Decision(false, "untrusted-content-description")
         if (c.clickable && !hasMessageHint && height < 28)
             return Decision(false, "clickable-small-control")
-        if (text.length == 1 && !hasMessageHint) return Decision(false, "single-character-control")
+        if (text.length == 1 && c.clickable && !hasMessageHint) return Decision(false, "single-character-control")
         if (text.length > 500) return Decision(false, "oversized-text")
         // A normal text node is acceptable only inside the central chat band;
         // content descriptions need explicit message ancestry to avoid button labels.
@@ -62,11 +63,11 @@ object ChatBubbleClassifier {
     }
 
     fun ocrLineAllowed(text: String, left: Int, top: Int, right: Int, bottom: Int,
-                       screenWidth: Int, screenHeight: Int): Boolean {
+                       screenWidth: Int, screenHeight: Int, chatBottom: Int? = null): Boolean {
         val value = text.trim()
-        if (value.length < 2 || value in chrome) return false
+        if (value.isEmpty() || value in chrome) return false
         if (screenWidth <= 0 || screenHeight <= 0 || right <= left || bottom <= top) return false
-        if (top < screenHeight * 0.14f || bottom > screenHeight * 0.82f) return false
+        if (top < screenHeight * 0.14f || bottom > (chatBottom ?: (screenHeight * 0.82f).toInt())) return false
         if (right - left < 12 || bottom - top < 10) return false
         if (value.matches(Regex("^\\d{1,2}[:：]\\d{2}$"))) return false
         return true
