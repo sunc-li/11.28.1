@@ -1,5 +1,6 @@
 package com.suncli.groksocial.overlay
 
+import android.app.AlertDialog
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.Service
@@ -131,6 +132,35 @@ class OverlayService : Service() {
             setPadding(dp(4), 0, dp(4), 0)
         }
         header.addView(title, LinearLayout.LayoutParams(0, dp(38), 1f))
+        val correctionButton = Button(this).apply {
+            text = "纠正归属"; textSize = 10f; minWidth = dp(62); setPadding(0, 0, 0, 0)
+            setOnClickListener {
+                val prefs = getSharedPreferences("local_screen_context", MODE_PRIVATE)
+                val latestLine = prefs.getString("latest_text", "").orEmpty()
+                    .lineSequence().map { it.trim() }.lastOrNull { it.isNotBlank() }.orEmpty()
+                val message = latestLine.substringAfter("：", latestLine)
+                    .substringAfter(":", latestLine).replace(Regex("[\\r\\n\\t ]+"), " ").trim()
+                if (message.isBlank() || message.startsWith("[当前聊天对象]")) {
+                    Toast.makeText(this@OverlayService, "暂时没有可纠正的最新消息", Toast.LENGTH_SHORT).show()
+                } else {
+                    val key = "sender_override_${message.hashCode()}"
+                    AlertDialog.Builder(this@OverlayService)
+                        .setTitle("这条消息是谁发送的？")
+                        .setItems(arrayOf("对方发送", "我发送", "无法确定")) { _, which ->
+                            val value = when (which) {
+                                0 -> "OTHER"
+                                1 -> "ME"
+                                else -> "UNKNOWN"
+                            }
+                            prefs.edit().putString(key, value).apply()
+                            Toast.makeText(this@OverlayService, "已保存归属纠正，将用于后续分析", Toast.LENGTH_SHORT).show()
+                        }
+                        .setNegativeButton("取消", null)
+                        .show()
+                }
+            }
+        }
+        header.addView(correctionButton, LinearLayout.LayoutParams(dp(62), dp(36)))
         screenRecognitionButton = Button(this).apply {
             text = if (getSharedPreferences("local_screen_context", MODE_PRIVATE)
                     .getBoolean("manual_screen_recognition", false)) "关闭截图识别" else "开启截图识别"
