@@ -271,7 +271,11 @@ class ScreenReaderService : AccessibilityService() {
             prefs.edit().putString("analysis_state", AnalysisState.LOCAL_RUNNING).apply()
             val localResult = runCatching {
                 LocalAiEngine.analyze(this@ScreenReaderService, combinedContext)
-            }.getOrElse { error ->
+            }
+            localResult.onFailure { error ->
+                Log.w("GrokSocial", "Local analysis failed; using safe fallback", error)
+            }
+            val localFallback = localResult.getOrElse { error ->
                 "本机分析暂不可用：${error.message ?: "未识别到可用聊天内容"}\n" +
                     "建议：请确认聊天文字已读取，并核对消息发送者归属。"
             }
