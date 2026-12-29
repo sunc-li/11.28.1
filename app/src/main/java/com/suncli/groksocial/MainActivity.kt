@@ -109,12 +109,24 @@ private fun GrokSocialApp(requestScreenCapture: Boolean = false) {
             scope.launch {
                 modelImportStatus = "正在检查模型文件…"
                 try {
-                    val displayName = withContext(Dispatchers.IO) {
-                        context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
-                            ?.use { cursor ->
-                                if (cursor.moveToFirst()) cursor.getString(0) else null
-                            } ?: uri.lastPathSegment.orEmpty()
+                    val sourceMetadata = withContext(Dispatchers.IO) {
+                        context.contentResolver.query(
+                            uri,
+                            arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE),
+                            null, null, null
+                        )?.use { cursor ->
+                            if (cursor.moveToFirst()) {
+                                val name = cursor.getString(0).orEmpty()
+                                val sizeColumn = cursor.getColumnIndex(OpenableColumns.SIZE)
+                                val size = if (sizeColumn >= 0 && !cursor.isNull(sizeColumn)) {
+                                    cursor.getLong(sizeColumn)
+                                } else null
+                                name to size
+                            } else null
+                        } ?: (uri.lastPathSegment.orEmpty() to null)
                     }
+                    val displayName = sourceMetadata.first
+                    val expectedSize = sourceMetadata.second
                     require(displayName.endsWith(".litertlm", ignoreCase = true)) {
                         "请选择 .litertlm 格式的模型文件"
                     }
@@ -124,6 +136,11 @@ private fun GrokSocialApp(requestScreenCapture: Boolean = false) {
                     LocalModelRuntime.unload()
                     withContext(Dispatchers.IO) {
                         destination.parentFile?.mkdirs()
+                        if (expectedSize != null && expectedSize > 0L) {
+                            require(destination.parentFile?.usableSpace ?: 0L >= expectedSize) {
+                                "设备可用空间不足，模型文件需要 ${expectedSize / (1024 * 1024)} MB"
+                            }
+                        }
                         temporary.delete()
                         val input = requireNotNull(context.contentResolver.openInputStream(uri)) {
                             "无法读取所选文件"
@@ -134,6 +151,9 @@ private fun GrokSocialApp(requestScreenCapture: Boolean = false) {
                             }
                         }
                         require(temporary.isFile && temporary.length() > 0L) { "模型文件复制后为空" }
+                        if (expectedSize != null && expectedSize > 0L) {
+                            require(temporary.length() == expectedSize) { "模型文件复制不完整，原文件大小与导入大小不一致" }
+                        }
                         Files.move(temporary.toPath(), destination.toPath(), StandardCopyOption.REPLACE_EXISTING)
                     }
                     LocalModelRuntime.load(context, destination, useGpu = false)
