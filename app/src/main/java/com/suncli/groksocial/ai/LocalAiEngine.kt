@@ -92,8 +92,10 @@ object LocalAiEngine {
 
         // Stop on a clear refusal before invoking any generator. Only an
         // incoming message can establish the other person's boundary.
-        val explicitBoundary = messages.filter { it.sender == "对方" }.takeLast(5).any { intent(it.text) == Intent.BOUNDARY }
         val profile = RelationshipProfile.loadForContact(context, detectedContact)
+        val roadmap = RelationshipRoadmap.evaluate(profile.relationStage, chatContext)
+        val explicitBoundary = roadmap.phase == RelationshipRoadmap.Phase.PAUSE ||
+            messages.filter { it.sender == "对方" }.takeLast(5).any { intent(it.text) == Intent.BOUNDARY }
         var modelFallbackReason: String? = null
         if (useModel && LocalModelRuntime.isReady && !explicitBoundary) {
             // The bundled 0.6B model has a small context budget. Use complete
@@ -104,6 +106,7 @@ object LocalAiEngine {
                 appendLine("你是中文聊天军师。只按真实对话给可发送的口语建议，先回答最新问题，再自然接话。不编造用户事实或对方好感，不施压、不操控。")
                 appendLine("风格：${profile.personaStyle.take(if (light) 45 else 200)}；阶段：${profile.relationStage.take(30)}；目标：${profile.personaGoal.take(if (light) 35 else 180)}")
                 val personal = PersonalMemoryStore.suggestionContext(context, chatContext, if (light) 115 else 450)
+                appendLine("关系阶段任务（双方确认才推进）：${roadmap.recommendation.take(if (light) 80 else 260)}")
                 if (personal.isNotBlank()) {
                     appendLine("本人已确认且允许用于建议的记忆（仅作理解和语气参考；不主动披露私人事实）：")
                     appendLine(personal)
@@ -282,13 +285,7 @@ object LocalAiEngine {
             }
         }
 
-        val stageAdvice = when {
-            boundary -> "停止推进，尊重明确边界。"
-            profile.warmthScore < 25 -> "初识阶段：避免过度亲密称呼，优先建立舒适感。"
-            profile.warmthScore < 50 -> "熟悉建立阶段：观察双方是否都会主动分享和发起话题。"
-            profile.warmthScore < 75 -> "互动升温阶段：可以提出低压力的共同活动。"
-            else -> "关系较熟阶段：可以更直接表达兴趣，但不替对方做决定。"
-        }
+        val stageAdvice = roadmap.recommendation
 
         return buildString {
             appendLine("【Grok Social · 本地军师】")
@@ -305,7 +302,9 @@ object LocalAiEngine {
             appendLine("人设一致性：优先采用档案中的真实风格；档案没有提供的个人经历、行程和观点必须留空让用户补充。")
             appendLine()
             appendLine("互动投入：$reciprocity")
-            appendLine("关系阶段：${profile.relationStage}；$stageAdvice")
+            appendLine("关系阶段（本人确认）：${roadmap.step.label}；$stageAdvice")
+            appendLine("判断依据：${roadmap.evidence}")
+            appendLine("本阶段沟通目标：${roadmap.step.discuss.joinToString("；")}")
             appendLine("联系人：${profile.contactName.ifBlank { "未命名联系人" }}；人设：${profile.personaName} · ${profile.personaStyle}")
             appendLine("识别统计：对方 ${others.size} 条 · 我 ${mine.size} 条 · 未知 ${unknown.size} 条")
             appendLine("归属原则：仅将明确标注为「对方」的消息用于对方态度判断；未知消息不猜测。")
@@ -327,10 +326,11 @@ object LocalAiEngine {
         if (LocalModelRuntime.isReady) {
             try {
                 val profile = RelationshipProfile.loadForContact(context, contactName)
+                val roadmap = RelationshipRoadmap.evaluate(profile.relationStage, current)
                 val personal = PersonalMemoryStore.suggestionContext(context, "$question\n$current", 120)
                 val prompt = "你是中文沟通军师，直接回答用户的问题。自然、简短、诚实，尊重对方拒绝。不要虚构事实、不要操控。\n" +
                     "用户问题：${question.takeLast(180)}\n" +
-                    "风格：${profile.personaStyle.take(45)}；关系阶段：${profile.relationStage.take(30)}\n" +
+                    "风格：${profile.personaStyle.take(45)}；关系阶段：${roadmap.step.label}；阶段目标：${roadmap.recommendation.take(70)}\n" +
                     "本人允许用于建议的记忆：$personal（只用来理解本人，不主动披露）\n" +
                     "当前可确认对话：\n$current\n" +
                     "先区分事实、感受和未知动机；给具体建议，再给一句按真实情况修改的口语；不确定就追问，不替用户承诺或花钱。"

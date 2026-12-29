@@ -61,6 +61,7 @@ import com.suncli.groksocial.ai.BundledModelInstaller
 import com.suncli.groksocial.ai.KnowledgeLibrary
 import com.suncli.groksocial.ai.DeepSeekSettings
 import com.suncli.groksocial.ai.RelationshipProfile
+import com.suncli.groksocial.ai.RelationshipRoadmap
 import com.suncli.groksocial.overlay.OverlayService
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
@@ -588,12 +589,22 @@ private fun RelationshipProfileCard() {
                 }, modifier = Modifier.fillMaxWidth()) { Text("载入：" + name) }
             }
             OutlinedTextField(profile.relationType, { profile = profile.copy(relationType = it) }, label = { Text("关系类型（朋友、暧昧、伴侣、同事等）") }, modifier = Modifier.fillMaxWidth())
-            Text("关系阶段：" + profile.relationStage)
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                listOf("初识", "熟悉中", "稳定互动", "暧昧观察", "亲密关系", "需要冷静").forEach { stage ->
-                    OutlinedButton(onClick = { profile = profile.copy(relationStage = stage) }) { Text(stage) }
+            val roadmap = RelationshipRoadmap.step(RelationshipRoadmap.phase(profile.relationStage))
+            Text("关系阶段（本人确认）：" + roadmap.label, style = MaterialTheme.typography.titleMedium)
+            Text("只有双方真实回应才能进入下一阶段；不会用消息数量或分数推断对方的感情。")
+            RelationshipRoadmap.labels.chunked(3).forEach { stages ->
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    stages.forEach { stage ->
+                        androidx.compose.material3.FilterChip(selected = roadmap.label == stage,
+                            onClick = { profile = profile.copy(relationStage = stage) },
+                            label = { Text(stage) })
+                    }
                 }
             }
+            Text("这阶段的目标：${roadmap.goal}")
+            roadmap.discuss.forEach { task -> Text("· $task") }
+            Text("表达参考（不是必须照念）：${roadmap.sample}")
+            Text("进入下一阶段的依据：${roadmap.advanceWhen}")
             OutlinedTextField(profile.contactNotes, { profile = profile.copy(contactNotes = it) }, label = { Text("对方资料与互动记录（尽量记录事实和时间）") }, modifier = Modifier.fillMaxWidth())
             Text("亲近度主观参考：" + profile.warmthScore + "/100")
             Slider(value = profile.warmthScore.toFloat(), onValueChange = { profile = profile.copy(warmthScore = it.toInt()) }, valueRange = 0f..100f)
