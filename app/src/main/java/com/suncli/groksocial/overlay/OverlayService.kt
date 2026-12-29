@@ -138,8 +138,15 @@ class OverlayService : Service() {
                 val prefs = getSharedPreferences("local_screen_context", MODE_PRIVATE)
                 val latestLine = prefs.getString("latest_text", "").orEmpty()
                     .lineSequence().map { it.trim() }.lastOrNull { it.isNotBlank() }.orEmpty()
-                val message = latestLine.substringAfter("：", latestLine)
-                    .substringAfter(":", latestLine).replace(Regex("[\\r\\n\\t ]+"), " ").trim()
+                val message = when {
+                    latestLine.startsWith("对方：") -> latestLine.removePrefix("对方：")
+                    latestLine.startsWith("我：") -> latestLine.removePrefix("我：")
+                    latestLine.startsWith("未知：") -> latestLine.removePrefix("未知：")
+                    latestLine.startsWith("对方:") -> latestLine.removePrefix("对方:")
+                    latestLine.startsWith("我:") -> latestLine.removePrefix("我:")
+                    latestLine.startsWith("未知:") -> latestLine.removePrefix("未知:")
+                    else -> ""
+                }.replace(Regex("[\\r\\n\\t ]+"), " ").trim()
                 if (message.isBlank() || message.startsWith("[当前聊天对象]")) {
                     Toast.makeText(this@OverlayService, "暂时没有可纠正的最新消息", Toast.LENGTH_SHORT).show()
                 } else {
@@ -318,7 +325,7 @@ class OverlayService : Service() {
         }
         panel?.let { root ->
             val header = root.getChildAt(0) as? LinearLayout
-            val button = header?.getChildAt(1) as? Button
+            val button = header?.getChildAt(3) as? Button
             button?.text = if (value) "展开" else "收起"
             button?.setOnClickListener { setCollapsed(!collapsed) }
         }
