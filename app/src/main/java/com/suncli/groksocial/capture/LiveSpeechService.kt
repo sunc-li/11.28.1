@@ -15,7 +15,7 @@ import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
-import com.suncli.groksocial.ai.DeepSeekClient
+import com.suncli.groksocial.ai.LocalAiEngine
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -78,7 +78,7 @@ class LiveSpeechService : Service(), RecognitionListener {
             val display = (finalTranscript + "\n" + partial).trim().takeLast(2200)
             val prefs = getSharedPreferences("local_screen_context", MODE_PRIVATE)
             prefs.edit().putString("latest_audio_partial", partial)
-                .putString("latest_analysis", "【实时语音识别】\n$display\n\n正在继续聆听…").apply()
+                .putString("latest_audio_analysis", "【实时语音识别】\n$display\n\n正在继续聆听…").apply()
         }
     }
 
@@ -96,8 +96,11 @@ class LiveSpeechService : Service(), RecognitionListener {
                 "[语音转写] $finalTranscript"
             ).filter { it.isNotBlank() }.joinToString("\n")
             CoroutineScope(Dispatchers.IO).launch {
-                runCatching { DeepSeekClient.analyze(this@LiveSpeechService, contextText.takeLast(6000)) }
-                    .onSuccess { analysis -> prefs.edit().putString("latest_analysis", analysis).apply() }
+                // Speech recognition is a separate user-initiated flow. Keep its
+                // analysis isolated from the floating chat coach's latest_analysis
+                // state and do not upload voice transcripts through the chat cloud gate.
+                runCatching { LocalAiEngine.analyze(this@LiveSpeechService, contextText.takeLast(6000)) }
+                    .onSuccess { analysis -> prefs.edit().putString("latest_audio_analysis", analysis).apply() }
             }
         }
         retryDelay = 700L
