@@ -37,5 +37,7 @@ dependencies {
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     implementation("com.google.mlkit:text-recognition-chinese:16.0.1")
+    implementation("com.google.ai.edge.litertlm:litertlm-android:0.21.0")
+    implementation("com.google.guava:guava:33.7.2-android")
     debugImplementation("androidx.compose.ui:ui-tooling")
 }
