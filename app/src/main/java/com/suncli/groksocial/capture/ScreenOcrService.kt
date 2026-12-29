@@ -24,6 +24,7 @@ import androidx.core.app.NotificationCompat
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.chinese.ChineseTextRecognizerOptions
+import com.suncli.groksocial.accessibility.ChatBubbleClassifier
 import com.suncli.groksocial.accessibility.MessageAttribution
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -109,8 +110,12 @@ class ScreenOcrService : Service() {
                         val directionalLines = allLines.mapNotNull { line ->
                                 val value = line.text.trim()
                                 val bounds = line.boundingBox
-                                if (value.length < 2 || bounds == null || isCoachOverlayText(value) ||
-                                    value == "复制" || value == "填入") {
+                                if (bounds == null || isCoachOverlayText(value) ||
+                                    value == "复制" || value == "填入" ||
+                                    !ChatBubbleClassifier.ocrLineAllowed(
+                                        value, bounds.left, bounds.top, bounds.right, bounds.bottom,
+                                        screenWidth, screenHeight
+                                    )) {
                                     null
                                 } else {
                                     val attribution = MessageAttribution.classify(
