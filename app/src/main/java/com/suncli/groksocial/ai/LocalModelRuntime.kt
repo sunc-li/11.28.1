@@ -106,7 +106,7 @@ object LocalModelRuntime {
         lock.withLock {
             withContext(dispatcher) {
                 if (loadedPath == file.absolutePath && loadedBackend == backendName &&
-                    engine != null && conversation != null
+                    engine != null
                 ) {
                     mutableState.value = Snapshot(
                         Status.READY, loadedPath, loadedBackend, "本地大模型已就绪"
@@ -134,15 +134,6 @@ object LocalModelRuntime {
                     candidate.initialize()
                     engine = candidate
 
-                    val systemInstruction = Contents.of(
-                        """
-                        你是 Grok Social「狗头军师」，负责帮助用户理解聊天语境并提出真诚、自然、
-                        尊重边界的回复建议。只依据用户提供的聊天内容和联系人档案，不编造事实，
-                        不把猜测说成事实，不推断对方必然喜欢或讨厌用户。严格区分我、对方和未知发言者；
-                        未知归属不得用于判断对方态度。先识别局势，再给行动建议、首选回复和备选回复。
-                        不鼓励操控、骚扰、施压或违反明确拒绝。所有回复使用简体中文。
-                        """.trimIndent()
-                    )
                     // Conversation is created lazily per contact to prevent cross-contact history leaks.
                     loadedPath = file.absolutePath
                     loadedBackend = backendName
