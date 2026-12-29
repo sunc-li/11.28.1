@@ -88,7 +88,7 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun GrokSocialApp(requestScreenCapture: Boolean = false) {
     val context = LocalContext.current
-    var modelReady by remember { mutableStateOf(LocalAiEngine.isModelReady(context)) }
+    var modelReady by remember { mutableStateOf(LocalAiEngine.isOfflineAnalyzerReady()) }
     var status by remember { mutableStateOf("本机规则分析已就绪（非大模型）") }
     var analysis by remember { mutableStateOf("") }
     var screenText by remember { mutableStateOf("") }
