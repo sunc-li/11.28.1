@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
+import android.os.Build
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
@@ -24,20 +25,31 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.suncli.groksocial.ai.RelationshipJournal
 import com.suncli.groksocial.ai.RelationshipProfile
+import com.suncli.groksocial.ai.LocalAiEngine
+import kotlinx.coroutines.launch
 import java.util.Locale
 
 class RelationshipCoachActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent { RelationshipCoachScreen() }
+        val fromOverlay = intent?.getBooleanExtra(EXTRA_CURRENT_CHAT, false) == true
+        val detected = if (fromOverlay) intent?.getStringExtra(EXTRA_CONTACT).orEmpty() else ""
+        val snapshot = if (fromOverlay) intent?.getStringExtra(EXTRA_SNAPSHOT).orEmpty() else ""
+        setContent { RelationshipCoachScreen(fromOverlay, detected, snapshot) }
+    }
+
+    companion object {
+        const val EXTRA_CURRENT_CHAT = "coach_current_chat"
+        const val EXTRA_CONTACT = "coach_contact"
+        const val EXTRA_SNAPSHOT = "coach_snapshot"
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun RelationshipCoachScreen() {
+private fun RelationshipCoachScreen(fromOverlay: Boolean = false, initialContact: String = "", initialSnapshot: String = "") {
     val context = LocalContext.current
-    var profile by remember { mutableStateOf(RelationshipProfile.load(context)) }
+    var profile by remember { mutableStateOf(if (fromOverlay) RelationshipProfile.loadForContact(context, initialContact) else RelationshipProfile.load(context)) }
     var contactInput by remember { mutableStateOf(profile.contactName) }
     var activeContact by remember { mutableStateOf(profile.contactName) }
     var draft by remember { mutableStateOf("") }
@@ -50,10 +62,52 @@ private fun RelationshipCoachScreen() {
     var speechReady by remember { mutableStateOf(false) }
     var tts by remember { mutableStateOf<TextToSpeech?>(null) }
     var recognizer by remember { mutableStateOf<SpeechRecognizer?>(null) }
+    var adviceMode by remember { mutableStateOf(fromOverlay) }
+    var adviceHistory by remember { mutableStateOf(emptyList<RelationshipJournal.Message>()) }
+    var responding by remember { mutableStateOf(false) }
+    var speakingText by remember { mutableStateOf("") }
+    val coroutineScope = rememberCoroutineScope()
+
+    fun respondToUser(text: String, speak: Boolean) {
+        if (text.isBlank() || responding) return
+        responding = true
+        speechStatus = "军师正在分析…"
+        val mode = adviceMode
+        val contact = activeContact
+        if (mode) adviceHistory = adviceHistory + RelationshipJournal.Message("user", text, System.currentTimeMillis())
+        coroutineScope.launch {
+            try {
+                val answer = if (mode) {
+                    val prefs = context.getSharedPreferences("local_screen_context", 0)
+                    val sameContact = prefs.getString("contact_display_name", "").orEmpty() == contact
+                    val snapshot = if (fromOverlay && contact == initialContact) initialSnapshot
+                        else if (sameContact && contact.isNotBlank()) prefs.getString("latest_text", "").orEmpty() else ""
+                    LocalAiEngine.answerCoachQuestion(context, snapshot, text, contact)
+                } else RelationshipJournal.respond(context, contact, text)
+                if (mode) adviceHistory = adviceHistory + RelationshipJournal.Message("assistant", answer, System.currentTimeMillis())
+                else {
+                    history = RelationshipJournal.messages(context, contact)
+                    journalSummary = RelationshipJournal.summary(context, contact)
+                }
+                speakingText = answer
+                liveReply = ""
+                speechStatus = if (speak && speechReady && voiceSession) "军师正在语音回复…" else "文字回复已生成"
+                if (speak && speechReady && voiceSession) tts?.speak(answer, TextToSpeech.QUEUE_FLUSH, Bundle(), "coach_reply")
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                speechStatus = "军师回复失败：${error.message ?: "未知错误"}，可重新尝试"
+            } finally {
+                responding = false
+            }
+        }
+    }
 
     val startRecognition = {
         if (SpeechRecognizer.isRecognitionAvailable(context)) {
-            val sr = recognizer ?: SpeechRecognizer.createSpeechRecognizer(context).also { recognizer = it }
+            val sr = recognizer ?: (if (Build.VERSION.SDK_INT >= 31 && SpeechRecognizer.isOnDeviceRecognitionAvailable(context))
+                SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
+                else SpeechRecognizer.createSpeechRecognizer(context)).also { recognizer = it }
             sr.setRecognitionListener(object : RecognitionListener {
                 override fun onReadyForSpeech(params: Bundle?) { listening = true; speechStatus = "正在聆听，你可以直接说话…" }
                 override fun onBeginningOfSpeech() { speechStatus = "听到了，继续说…" }
@@ -69,12 +123,7 @@ private fun RelationshipCoachScreen() {
                     val spoken = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
                     if (spoken.isNotBlank()) {
                         draft = spoken
-                        val answer = RelationshipJournal.respond(context, activeContact, spoken)
-                        history = RelationshipJournal.messages(context, activeContact)
-                        journalSummary = RelationshipJournal.summary(context, activeContact)
-                        liveReply = ""
-                        speechStatus = "军师正在语音回复…"
-                        tts?.speak(answer, TextToSpeech.QUEUE_FLUSH, Bundle(), "coach_reply")
+                        respondToUser(spoken, speak = true)
                     } else speechStatus = "没有识别到清晰语音，请再试一次"
                 }
                 override fun onPartialResults(partialResults: Bundle?) {
@@ -88,6 +137,7 @@ private fun RelationshipCoachScreen() {
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE, "zh-CN")
                 putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                 putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+                putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
             }
             runCatching { sr.startListening(intent) }
                 .onFailure { listening = false; speechStatus = "无法启动语音识别：${it.message ?: "请检查系统语音服务"}" }
@@ -110,19 +160,22 @@ private fun RelationshipCoachScreen() {
         tts = engine
         engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
             override fun onStart(utteranceId: String?) {
-                liveReply = ""
+                (context as? ComponentActivity)?.runOnUiThread { liveReply = "" }
             }
             override fun onDone(utteranceId: String?) {
-                liveReply = history.lastOrNull { it.role == "assistant" }?.text.orEmpty()
-                speechStatus = "语音回复完成"
-                if (voiceSession) (context as? ComponentActivity)?.runOnUiThread { latestStartRecognition() }
+                (context as? ComponentActivity)?.runOnUiThread {
+                    liveReply = speakingText
+                    speechStatus = "语音回复完成"
+                    if (voiceSession) latestStartRecognition()
+                }
             }
             override fun onError(utteranceId: String?) {
-                speechStatus = "语音播报失败，可阅读屏幕文字"
+                (context as? ComponentActivity)?.runOnUiThread { speechStatus = "语音播报失败，可阅读屏幕文字" }
             }
             override fun onRangeStart(utteranceId: String?, start: Int, end: Int, frame: Int) {
-                val spoken = history.lastOrNull { it.role == "assistant" }?.text.orEmpty()
-                liveReply = spoken.take(end.coerceAtMost(spoken.length))
+                (context as? ComponentActivity)?.runOnUiThread {
+                    liveReply = speakingText.take(end.coerceIn(0, speakingText.length))
+                }
             }
         })
         onDispose {
@@ -136,7 +189,7 @@ private fun RelationshipCoachScreen() {
     }
 
     LaunchedEffect(Unit) {
-        if (activeContact.isNotBlank()) RelationshipJournal.start(context, activeContact)
+        if (activeContact.isNotBlank() && !adviceMode) RelationshipJournal.start(context, activeContact)
         history = RelationshipJournal.messages(context, activeContact)
         journalSummary = RelationshipJournal.summary(context, activeContact)
     }
@@ -174,9 +227,15 @@ private fun RelationshipCoachScreen() {
                         }
                     }
                 }
-                Text("你可以主动汇报进展。军师会逐步追问缺失资料，并将你的回答保存在本机。", style = MaterialTheme.typography.bodySmall)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = { adviceMode = true }, enabled = !responding && !voiceSession) { Text("问军师怎么聊") }
+                    OutlinedButton(onClick = { adviceMode = false }, enabled = !responding && !voiceSession) { Text("汇报关系进度") }
+                }
+                Text(if (adviceMode) "根据当前明确识别的聊天，使用本机模型回答你的问题。本次问答不写入关系档案。"
+                    else "你可以主动汇报进展；军师会逐步追问缺失资料并保存在本机。", style = MaterialTheme.typography.bodySmall)
+                Text("语音优先设备端服务；若设备不支持，则使用系统语音服务，可能需要网络。", style = MaterialTheme.typography.bodySmall)
                 LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(history) { message ->
+                    items(if (adviceMode) adviceHistory else history) { message ->
                         Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(
                             containerColor = if (message.role == "user") MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant
                         )) {
@@ -209,6 +268,8 @@ private fun RelationshipCoachScreen() {
                             speechStatus = "语音会话已结束"
                         } else {
                             voiceSession = true
+                            // Only one explicit microphone session at a time.
+                            context.stopService(Intent(context, com.suncli.groksocial.capture.LiveSpeechService::class.java))
                             if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
                                 startRecognition()
                             } else micPermission.launch(Manifest.permission.RECORD_AUDIO)
@@ -225,15 +286,10 @@ private fun RelationshipCoachScreen() {
                 OutlinedTextField(draft, { draft = it }, label = { Text("也可以输入文字") },
                     modifier = Modifier.fillMaxWidth(), minLines = 2, maxLines = 4)
                 Button(onClick = {
-                    val answer = RelationshipJournal.respond(context, activeContact, draft)
+                    respondToUser(draft, speak = voiceSession)
                     draft = ""
-                    history = RelationshipJournal.messages(context, activeContact)
-                    journalSummary = RelationshipJournal.summary(context, activeContact)
-                    liveReply = ""
-                    speechStatus = if (speechReady) "军师正在语音回复…" else "文字回复已生成；设备语音尚未就绪"
-                    if (speechReady) tts?.speak(answer, TextToSpeech.QUEUE_FLUSH, Bundle(), "coach_reply")
-                }, enabled = activeContact.isNotBlank() && draft.isNotBlank(), modifier = Modifier.fillMaxWidth()) {
-                    Text("发送并保存关系进度")
+                }, enabled = (adviceMode || activeContact.isNotBlank()) && draft.isNotBlank() && !responding, modifier = Modifier.fillMaxWidth()) {
+                    Text(if (adviceMode) "发送问题" else "发送并保存关系进度")
                 }
             }
         }

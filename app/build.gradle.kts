@@ -11,8 +11,8 @@ android {
         applicationId = "com.suncli.groksocial"
         minSdk = 26
         targetSdk = 35
-        versionCode = 27
-        versionName = "0.9.17"
+        versionCode = 28
+        versionName = "0.9.18"
     }
 
     buildFeatures { compose = true }

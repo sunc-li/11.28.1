@@ -27,6 +27,7 @@ import android.widget.Toast
 import androidx.core.app.NotificationCompat
 import com.suncli.groksocial.accessibility.ScreenReaderService
 import com.suncli.groksocial.ai.RelationshipProfile
+import com.suncli.groksocial.ai.CoachReplyContract
 import kotlin.math.abs
 
 /** Resizable, collapsible chat coach. The non-panel screen remains touch-through. */
@@ -97,20 +98,8 @@ class OverlayService : Service() {
         }
     }
 
-    private fun extractSuggestionLines(raw: String): List<String> {
-        val accepted = listOf(
-            "首选回复：", "首选回复:", "轻松备选：", "轻松备选:",
-            "直接备选：", "直接备选:", "回复建议：", "回复建议:",
-            "自然：", "自然:", "温和：", "温和:", "轻松：", "轻松:",
-            "关心：", "关心:", "回复：", "回复:"
-        )
-        return raw.lines().map { it.trim().removePrefix("-").removePrefix("*").trim() }
-            .mapNotNull { line ->
-                val prefix = accepted.firstOrNull { line.startsWith(it) } ?: return@mapNotNull null
-                line.removePrefix(prefix).trim().takeIf { it.isNotBlank() }
-            }
-            .distinct().take(6)
-    }
+    private fun extractSuggestionLines(raw: String): List<String> =
+        CoachReplyContract.replyOptions(raw)
 
     override fun onCreate() {
         super.onCreate()
@@ -223,8 +212,23 @@ class OverlayService : Service() {
         header.addView(close, LinearLayout.LayoutParams(dp(38), dp(36)))
         root.addView(header)
         attachDrag(header)
-
+        val voiceCoach = Button(this).apply {
+            text = "语音问军师"
+            textSize = 12f
+            setOnClickListener {
+                val prefs = getSharedPreferences("local_screen_context", MODE_PRIVATE)
+                val launch = Intent(this@OverlayService, com.suncli.groksocial.RelationshipCoachActivity::class.java)
+                    .putExtra(com.suncli.groksocial.RelationshipCoachActivity.EXTRA_CURRENT_CHAT, true)
+                    .putExtra(com.suncli.groksocial.RelationshipCoachActivity.EXTRA_CONTACT,
+                        prefs.getString("contact_display_name", "").orEmpty())
+                    .putExtra(com.suncli.groksocial.RelationshipCoachActivity.EXTRA_SNAPSHOT,
+                        prefs.getString("latest_text", "").orEmpty().take(12000))
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                startActivity(launch)
+            }
+        }
         body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        body!!.addView(voiceCoach, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(32)))
         val hint = TextView(this).apply {
             text = "面板外可直接操作底层应用 · 拖右下角可调整大小"
             textSize = 10f; setTextColor(0xCCFFFFFF.toInt()); setPadding(dp(4), 0, 0, dp(4))

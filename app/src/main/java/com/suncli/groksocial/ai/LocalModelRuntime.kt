@@ -93,7 +93,8 @@ object LocalModelRuntime {
         activityManager.getMemoryInfo(memoryInfo)
         val availableMb = memoryInfo.availMem / (1024L * 1024L)
         val totalMb = memoryInfo.totalMem / (1024L * 1024L)
-        if (memoryInfo.lowMemory || memoryInfo.availMem < 1536L * 1024L * 1024L) {
+        val minMemory = maxOf(1536L * 1024L * 1024L, file.length() * 2L + 512L * 1024L * 1024L)
+        if (memoryInfo.lowMemory || memoryInfo.availMem < minMemory) {
             mutableState.value = Snapshot(
                 status = Status.ERROR,
                 modelPath = file.absolutePath,

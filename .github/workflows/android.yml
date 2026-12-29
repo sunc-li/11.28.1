@@ -31,8 +31,21 @@ jobs:
           gradle-version: '9.3.1'
       - name: Run unit tests
         run: gradle --no-daemon :app:testDebugUnitTest
+      - name: Prepare verified offline model asset
+        run: |
+          set -euo pipefail
+          mkdir -p app/src/main/assets/models
+          MODEL=app/src/main/assets/models/qwen3_0.6b_nothink_q4_block32_ekv1280.litertlm
+          curl --fail --location --retry 3 --max-time 900 -o "$MODEL" 'https://huggingface.co/litert-community/Qwen3-0.6B-int4/resolve/6aa2daf8aba4aa456797fb8040b36a3948bcfda7/qwen3_0.6b_nothink_q4_block32_ekv1280.litertlm'
+          echo "2df6821ec12702dafd33915e7a1a1adc7c4b053f3672fd9555dfaf3a114c4139  $MODEL" | sha256sum --check
+          curl --fail --location --retry 3 --max-time 60 -o app/src/main/assets/models/LICENSE.txt 'https://www.apache.org/licenses/LICENSE-2.0.txt'
+          cp THIRD_PARTY_NOTICES.md app/src/main/assets/models/NOTICE.md
       - name: Build debug APK
         run: gradle --no-daemon :app:assembleDebug
+      - name: Verify packaged offline weights
+        run: |
+          unzip -l app/build/outputs/apk/debug/app-debug.apk | grep -F 'assets/models/qwen3_0.6b_nothink_q4_block32_ekv1280.litertlm'
+          unzip -p app/build/outputs/apk/debug/app-debug.apk assets/models/qwen3_0.6b_nothink_q4_block32_ekv1280.litertlm | sha256sum | grep -F '2df6821ec12702dafd33915e7a1a1adc7c4b053f3672fd9555dfaf3a114c4139'
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:

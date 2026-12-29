@@ -15,6 +15,9 @@ import android.view.accessibility.AccessibilityNodeInfo
 import com.suncli.groksocial.ai.DeepSeekClient
 import android.util.Log
 import com.suncli.groksocial.ai.LocalAiEngine
+import com.suncli.groksocial.ai.LocalModelRuntime
+import com.suncli.groksocial.ai.CoachReplyContract
+import kotlinx.coroutines.withTimeoutOrNull
 import com.suncli.groksocial.ai.RelationshipProfile
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -397,22 +400,22 @@ class ScreenReaderService : AccessibilityService() {
                 .filter { it.isNotBlank() && !isAssistantOverlayText(it) }
                 .joinToString("\n")
             val mergedSnapshot = if (ocrScope?.base == snapshot) TranscriptMerger.merge(snapshot, ocrSupplement) else snapshot
-            val combinedContext = listOf(
-                "[当前聊天窗口文字，按本地消息归属规则标注说话人]",
-                mergedSnapshot
-            ).filter { it.isNotBlank() }.joinToString("\n").takeLast(9000)
+            val header = mergedSnapshot.lineSequence().filter {
+                it.startsWith("[聊天应用包名] ") || it.startsWith("[当前聊天对象] ")
+            }.take(2).joinToString("\n")
+            val combinedContext = header + "\n" + CoachReplyContract.recentChat(mergedSnapshot, 8200)
 
             // Always put a local answer on screen first. A slow or failed cloud request
             // must never leave the panel empty or stuck on "analyzing".
             prefs.edit().putString("analysis_state", AnalysisState.LOCAL_RUNNING).apply()
             val localResult = runCatching {
-                LocalAiEngine.analyze(this@ScreenReaderService, combinedContext)
+                LocalAiEngine.analyze(this@ScreenReaderService, combinedContext, useModel = false)
             }
             localResult.exceptionOrNull()?.let { if (it is kotlinx.coroutines.CancellationException) throw it }
             localResult.onFailure { error ->
                 Log.w("GrokSocial", "Local analysis failed; using safe fallback", error)
             }
-            val localFallback = localResult.getOrElse { error ->
+            var localFallback = localResult.getOrElse { error ->
                 "本机分析暂不可用：${error.message ?: "未识别到可用聊天内容"}\n" +
                     "建议：请确认聊天文字已读取，并核对消息发送者归属。"
             }
@@ -424,9 +427,21 @@ class ScreenReaderService : AccessibilityService() {
                 .apply()
             sendBroadcast(Intent(ACTION_ANALYSIS_UPDATED).setPackage(packageName))
 
+            if (LocalModelRuntime.isReady && LatestMessageGate.canReply(combinedContext)) {
+                val enhanced = withTimeoutOrNull(25_000L) {
+                    LocalAiEngine.analyze(this@ScreenReaderService, combinedContext)
+                }
+                if (generation != analysisGeneration) return@launch
+                if (!enhanced.isNullOrBlank()) {
+                    localFallback = enhanced
+                    prefs.edit().putString("latest_analysis", localFallback)
+                        .putLong("analysis_at", System.currentTimeMillis()).apply()
+                    sendBroadcast(Intent(ACTION_ANALYSIS_UPDATED).setPackage(packageName))
+                }
+            }
             RelationshipProfile.recordInteractionEvidence(
-                this@ScreenReaderService, snapshot,
-                prefs.getString("contact_display_name", "").orEmpty().ifBlank { RelationshipProfile.load(this@ScreenReaderService).contactName }
+                this@ScreenReaderService, combinedContext,
+                prefs.getString("contact_display_name", "").orEmpty()
             )
             if (!LatestMessageGate.canReply(combinedContext) || !prefs.getBoolean("compose_active", false) ||
                 !prefs.getBoolean("deepseek_enabled", false)) {

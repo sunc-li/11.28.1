@@ -57,6 +57,7 @@ import com.suncli.groksocial.capture.ScreenOcrService
 import com.suncli.groksocial.capture.LiveSpeechService
 import com.suncli.groksocial.ai.LocalAiEngine
 import com.suncli.groksocial.ai.LocalModelRuntime
+import com.suncli.groksocial.ai.BundledModelInstaller
 import com.suncli.groksocial.ai.KnowledgeLibrary
 import com.suncli.groksocial.ai.DeepSeekSettings
 import com.suncli.groksocial.ai.RelationshipProfile
@@ -105,7 +106,8 @@ private fun GrokSocialApp(requestScreenCapture: Boolean = false) {
     var cloudEnabled by remember { mutableStateOf(context.getSharedPreferences("local_screen_context", 0).getBoolean("deepseek_enabled", false)) }
     var selectedSection by remember { mutableStateOf("home") }
     val runtimeSnapshot by LocalModelRuntime.state.collectAsState()
-    var modelImportStatus by remember { mutableStateOf("模型文件需由你自行下载并选择导入；不会自动下载或上传") }
+    var modelImportStatus by remember { mutableStateOf("正在检查内置离线模型；不联网、不需要 API Key") }
+    var modelSetupInProgress by remember { mutableStateOf(false) }
     var showDeleteModelConfirm by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val modelPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -160,8 +162,10 @@ private fun GrokSocialApp(requestScreenCapture: Boolean = false) {
                         }
                         Files.move(temporary.toPath(), destination.toPath(), StandardCopyOption.REPLACE_EXISTING)
                     }
+                    BundledModelInstaller.setDisabled(context, false)
                     LocalModelRuntime.load(context, destination, useGpu = false)
                     modelImportStatus = LocalModelRuntime.state.value.message
+                    ScreenReaderService.requestReanalysis()
                 } catch (error: Exception) {
                     withContext(Dispatchers.IO) {
                         File(context.filesDir, "models/user-model.litertlm.importing").delete()
@@ -228,13 +232,30 @@ private fun GrokSocialApp(requestScreenCapture: Boolean = false) {
         overlayState = prefs.getString("overlay_state", "悬浮窗尚未启动").orEmpty()
     }
 
-    LaunchedEffect(Unit) {
-        val savedModel = File(context.filesDir, "models/user-model.litertlm")
-        if (savedModel.isFile && savedModel.length() > 0L) {
-            modelImportStatus = "检测到上次导入的本地模型，正在重新加载…"
-            LocalModelRuntime.load(context, savedModel, useGpu = false)
-            modelImportStatus = LocalModelRuntime.state.value.message
+    suspend fun loadPreferredModel() {
+        if (modelSetupInProgress) return
+        modelSetupInProgress = true
+        try {
+            val savedModel = File(context.filesDir, "models/user-model.litertlm")
+            modelImportStatus = "正在本机准备离线大模型，不会下载或上传聊天内容…"
+            val model = if (!BundledModelInstaller.isDisabled(context) && savedModel.isFile && savedModel.length() > 0L) savedModel
+                else BundledModelInstaller.prepare(context)
+            if (model != null) {
+                LocalModelRuntime.load(context, model, useGpu = false)
+                modelImportStatus = LocalModelRuntime.state.value.message
+                ScreenReaderService.requestReanalysis()
+            } else modelImportStatus = "离线规则分析可用；内置模型未安装或已停用，可手动重新启用或导入模型。"
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            modelImportStatus = "本机模型未能初始化：${error.message ?: "未知错误"}；规则分析仍可用。"
+        } finally {
+            modelSetupInProgress = false
         }
+    }
+
+    LaunchedEffect(Unit) {
+        if (!requestScreenCapture && !BundledModelInstaller.isDisabled(context)) loadPreferredModel()
     }
 
     LaunchedEffect(Unit) {
@@ -248,17 +269,20 @@ private fun GrokSocialApp(requestScreenCapture: Boolean = false) {
         AlertDialog(
             onDismissRequest = { showDeleteModelConfirm = false },
             title = { Text("删除本地模型文件？") },
-            text = { Text("这会卸载当前模型并删除应用私有目录中的模型文件。删除后仍可使用本机规则分析；如需大模型功能，需要重新导入模型。") },
+            text = { Text("将卸载模型，删除已复制的私有模型文件，并停止自动装载；APK 内的内置模型可再次手动启用。离线规则分析始终保留。") },
             confirmButton = {
                 TextButton(onClick = {
                     showDeleteModelConfirm = false
                     scope.launch {
                         runCatching {
+                            BundledModelInstaller.setDisabled(context, true)
                             LocalModelRuntime.unload()
                             withContext(Dispatchers.IO) {
                                 val file = File(context.filesDir, "models/user-model.litertlm")
                                 if (file.exists()) require(file.delete()) { "无法删除模型文件" }
                                 File(context.filesDir, "models/user-model.litertlm.importing").delete()
+                                val bundled = BundledModelInstaller.defaultFile(context)
+                                if (bundled.exists()) require(bundled.delete()) { "无法删除内置模型的私有副本" }
                             }
                         }.onSuccess {
                             modelImportStatus = "本地模型文件已删除；离线规则分析仍可使用"
@@ -309,7 +333,7 @@ private fun GrokSocialApp(requestScreenCapture: Boolean = false) {
                         Card(Modifier.fillMaxWidth()) {
                             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Text("本机离线军师", style = MaterialTheme.typography.titleMedium)
-                                Text("本机规则分析始终可用，不需要 API Key，也不会产生云端费用。导入本地模型后，聊天分析会优先调用设备上的 LiteRT-LM；模型文件不会进入 APK，也不会上传云端。")
+                                Text("完整版内置 Qwen3 0.6B 四位量化模型，首次启动自动在本机准备并优先推理，无需联网下载或 API Key。若初始化失败，明确降级为规则分析；也可导入更强的兼容 .litertlm 模型。")
                                 Text("大模型文件需要额外占用设备存储空间；导入时会复制到应用私有目录。建议预留足够空间。")
                                 Text("模型状态：${runtimeSnapshot.message}")
                                 Text("运行后端：${runtimeSnapshot.backend}")
@@ -325,12 +349,22 @@ private fun GrokSocialApp(requestScreenCapture: Boolean = false) {
                                 Text(modelImportStatus, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 Button(
                                     onClick = { modelPicker.launch(arrayOf("*/*")) },
+                                    enabled = !modelSetupInProgress && runtimeSnapshot.status != LocalModelRuntime.Status.LOADING,
                                     modifier = Modifier.fillMaxWidth()
-                                ) { Text("选择并导入 .litertlm 模型") }
+                                ) { Text("选择并导入更强的 .litertlm 模型") }
+                                OutlinedButton(
+                                    onClick = {
+                                        BundledModelInstaller.setDisabled(context, false)
+                                        scope.launch { loadPreferredModel() }
+                                    },
+                                    enabled = !modelSetupInProgress && runtimeSnapshot.status != LocalModelRuntime.Status.LOADING,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) { Text("加载本机离线大模型") }
                                 OutlinedButton(
                                     onClick = {
                                         scope.launch {
                                             modelImportStatus = "正在卸载本地模型…"
+                                            BundledModelInstaller.setDisabled(context, true)
                                             runCatching { LocalModelRuntime.unload() }
                                                 .onSuccess { modelImportStatus = LocalModelRuntime.state.value.message }
                                                 .onFailure { modelImportStatus = "卸载失败：${it.message}" }
@@ -342,7 +376,8 @@ private fun GrokSocialApp(requestScreenCapture: Boolean = false) {
                                 ) { Text("卸载本地大模型（保留文件）") }
                                 OutlinedButton(
                                     onClick = { showDeleteModelConfirm = true },
-                                    enabled = File(context.filesDir, "models/user-model.litertlm").exists(),
+                                    enabled = !modelSetupInProgress && (File(context.filesDir, "models/user-model.litertlm").exists() ||
+                                        BundledModelInstaller.defaultFile(context).exists()),
                                     modifier = Modifier.fillMaxWidth()
                                 ) { Text("删除本地模型文件") }
                             }

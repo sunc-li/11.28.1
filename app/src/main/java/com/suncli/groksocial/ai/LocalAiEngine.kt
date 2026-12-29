@@ -36,26 +36,26 @@ object LocalAiEngine {
     private fun has(text: String, words: List<String>) = words.any { text.contains(it, true) }
 
     private fun intent(text: String): Intent = when {
-        has(text, listOf("别联系", "不要联系", "不想聊", "不舒服", "拒绝", "停止", "别这样", "不喜欢这样", "别烦我", "不用再找我")) -> Intent.BOUNDARY
-        has(text, listOf("难过", "崩溃", "委屈", "压力好大", "好累", "心情不好", "想哭", "烦死了", "受不了了")) -> Intent.DISTRESSED
+        has(text, listOf("别联系", "不要联系", "不想聊", "你这样我不舒服", "别这样", "不喜欢这样", "别烦我", "不用再找我", "别再发了", "不想继续聊")) -> Intent.BOUNDARY
+        has(text, listOf("难过", "崩溃", "委屈", "压力好大", "好累", "心情不好", "想哭", "烦死了", "受不了了", "不舒服")) -> Intent.DISTRESSED
         has(text, listOf("对不起", "不好意思", "抱歉", "刚才在忙", "刚下班", "刚看到", "最近太忙", "没来得及回")) -> Intent.BUSY
         has(text, listOf("一起去", "约吗", "有空吗", "出来吗", "哪天见", "要不要去", "请你吃", "一起吃饭")) -> Intent.INVITATION
         has(text, listOf("你好看", "帅", "可爱", "喜欢你", "想你", "有魅力", "你真好", "好喜欢")) -> Intent.COMPLIMENT
-        has(text, listOf("哈哈", "笑死", "逗你", "开玩笑", "真能贫", "嘴真甜", "😂", "🤣")) -> Intent.TEASING
         text.endsWith("?") || text.endsWith("？") || has(text, listOf(
-            "吗", "怎么", "为什么", "哪儿", "哪里", "什么", "几点", "谁呀", "干嘛呢",
+            "吗", "怎么", "为什么", "哪儿", "哪里", "什么", "啥", "几点", "谁呀", "干嘛呢",
             "还是", "是否", "是不是", "回不回", "去不去", "来不来", "要不要",
             "能不能", "会不会", "有没有", "想不想", "在不在", "几号", "多少", "哪一个"
         )) -> Intent.QUESTION
+        has(text, listOf("哈哈", "笑死", "逗你", "开玩笑", "真能贫", "嘴真甜", "😂", "🤣")) -> Intent.TEASING
         text.length >= 12 && has(text, listOf("今天", "刚刚", "后来", "因为", "我觉得", "我以前", "我最近", "跟朋友", "工作上", "家里")) -> Intent.PERSONAL_SHARE
-        text.length <= 3 || has(text, listOf("哦", "嗯", "好吧", "随便", "还行", "知道了")) -> Intent.DRY
+        text.trim().trim('。', '！', '…') in listOf("哦", "嗯", "好", "好吧", "随便", "还行", "知道了", "哈哈", "行") -> Intent.DRY
         else -> Intent.NEUTRAL
     }
 
     private fun topic(text: String) = text.replace(Regex("\\s+"), " ")
         .trim().trim('，', '。', '！', '？', '?', '!', '…').take(36)
 
-    suspend fun analyze(context: Context, chatContext: String): String {
+    suspend fun analyze(context: Context, chatContext: String, useModel: Boolean = true): String {
         val detectedContact = chatContext.lineSequence()
             .firstOrNull { it.startsWith("[当前聊天对象] ") }
             ?.removePrefix("[当前聊天对象] ")?.trim().orEmpty()
@@ -90,46 +90,35 @@ object LocalAiEngine {
         }
         if (chronologicalLatest == null) return "当前未读取到有效聊天消息，请确认识别权限。"
 
-        // When a user-imported on-device LLM is ready, prefer its contextual
-        // reasoning. If it fails, continue into the deterministic offline analyzer.
+        // Stop on a clear refusal before invoking any generator. Only an
+        // incoming message can establish the other person's boundary.
+        val explicitBoundary = messages.filter { it.sender == "对方" }.takeLast(5).any { intent(it.text) == Intent.BOUNDARY }
+        val profile = RelationshipProfile.loadForContact(context, detectedContact)
         var modelFallbackReason: String? = null
-        if (LocalModelRuntime.isReady) {
+        if (useModel && LocalModelRuntime.isReady && !explicitBoundary) {
+            // The bundled 0.6B model has a small context budget. Use complete
+            // recent turns in chronological order, preserve the newest one,
+            // and avoid accumulating old snapshots in the model conversation.
+            val light = LocalModelRuntime.state.value.modelPath.endsWith("bundled-default.litertlm")
             val prompt = buildString {
-                appendLine(RelationshipProfile.buildPromptContext(context, detectedContact))
-                appendLine(KnowledgeLibrary.promptContext(context))
-                appendLine("[当前聊天窗口内容]")
-                appendLine(chatContext.takeLast(12000))
-                appendLine()
-                appendLine("你要像资深但有伦理边界的社交沟通教练一样工作：理解当前消息、完整上下文、联系人档案和用户真实人设。")
-                appendLine("分析维度包括：对方意图/情绪、关系阶段、双方投入、话题承接、个人表达风格、情绪价值、共情、自然引导、文案润色、聊天节奏。")
-                appendLine("立人设不是编造身份：帮助用户稳定呈现真实优点、兴趣、价值观和边界；不得虚构职业、财富、经历、照片或承诺。")
-                appendLine("推拉仅指有分寸的表达张力、适度幽默和自然留白；禁止故意冷落、忽冷忽热惩罚、制造嫉妒/焦虑、PUA、欺骗或情绪操控。")
-                appendLine("情绪价值要先准确理解对方，再回应具体感受；共情不能套模板，必须关联对方原话。")
-                appendLine("引导要用开放但不盘问的问题，给对方选择空间；文案要像真人，不要油腻、套路化或每次都用反问。")
-                appendLine("回答对方的直接问题时，先给直接答案；涉及用户个人事实但档案未提供时，列出不同真实情况的可选版本或明确占位符，绝不替用户编造。")
-                appendLine("每次回复必须针对最新一条对方消息，引用其中具体词句或事实，不能重复通用话术。")
-                appendLine("你要完成四项分析：T021 对方当前意图与情绪；T022 双方互动投入和暂定关系阶段；")
-                appendLine("T023 给出自然、符合用户人设的可执行回复；T024 严格区分事实、推测和未知。")
-                appendLine("输出必须使用以下简体中文结构：")
-                appendLine("【局势判断】用1-3句话概括，不夸大信号。")
-                appendLine("【对方意图与情绪】列出可能意图、情绪、支持证据和置信度；证据不足就写未知。")
-                appendLine("【互动与关系阶段】分别说明双方主动性、回应质量、关系阶段及判断依据；阶段只能是暂定判断。")
-                appendLine("【事实】只列聊天原文明确表达的内容，并引用对应短句。")
-                appendLine("【推测】列出合理解释、依据和置信度，不得伪装成事实。")
-                appendLine("【未知】列出当前材料无法确定的事项，不要自行补全。")
-                appendLine("【下一步行动】给出低压力、尊重边界且具体可执行的建议。")
-                appendLine("【首选回复】给出一条自然、像真人说话的简体中文回复。")
-                appendLine("【备选回复】给出轻松版和直接版各一条；如果不适合回复，明确建议暂不回复。")
-                appendLine("只把明确标记为「对方」的消息用于判断对方态度；「我」是用户，「未知」不得用于推断对方情绪。")
-                appendLine("不要编造用户经历、承诺、兴趣或双方关系事实；需要个人事实时使用占位提示。")
-                appendLine("若对方明确拒绝、要求停止联系或表达不适，建议尊重边界并停止推进。")
-                appendLine("不使用操控、PUA、羞辱、嫉妒诱导、骚扰或施压策略；不自动发送消息。")
-                appendLine("保持简洁，总体建议控制在约1000个汉字内。")
+                appendLine("你是中文聊天军师。只按真实对话给可发送的口语建议，先回答最新问题，再自然接话。不编造用户事实或对方好感，不施压、不操控。")
+                appendLine("风格：${profile.personaStyle.take(if (light) 45 else 200)}；阶段：${profile.relationStage.take(30)}；目标：${profile.personaGoal.take(if (light) 35 else 180)}")
+                if (!light) {
+                    appendLine(RelationshipProfile.buildPromptContext(context, detectedContact).take(1000))
+                    appendLine(KnowledgeLibrary.promptContext(context).take(500))
+                }
+                appendLine("最近对话（未知不是对方）：")
+                appendLine(CoachReplyContract.recentChat(chatContext, if (light) 360 else 1350))
+                appendLine("最后一句由对方发出：${chronologicalLatest.text.takeLast(if (light) 100 else 240)}")
+                appendLine("给出简洁、自然的建议，话题具体；个人事实未知就提供明确备选，不替用户决定。")
+                appendLine("严格格式：局势判断：一句；节奏建议：一句；首选回复：一句；轻松备选：可选；直接备选：可选；一句话拆解：一句。不要输出长分析或标题之外的说明。")
             }
             try {
-                val generated = LocalModelRuntime.generate(prompt, conversationKey)
-                if (generated.isNotBlank()) return generated
-                modelFallbackReason = "模型返回空内容"
+                val generated = LocalModelRuntime.generate(prompt, "$conversationKey:${System.nanoTime()}")
+                val normalized = CoachReplyContract.normalize(generated)
+                if (CoachReplyContract.replyOptions(normalized).isNotEmpty())
+                    return "【本地大模型 · 离线】\n$normalized"
+                modelFallbackReason = "大模型未产出可直接发送的回复"
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
@@ -139,10 +128,7 @@ object LocalAiEngine {
         val others = messages.filter { it.sender == "对方" }
         val mine = messages.filter { it.sender == "我" }
         val unknown = messages.filter { it.sender == "未知" }
-        val profile = if (detectedContact.isNotBlank()) {
-            RelationshipProfile.loadForContact(context, detectedContact)
-        } else RelationshipProfile.load(context)
-        val latest = others.lastOrNull()?.text.orEmpty()
+         val latest = others.lastOrNull()?.text.orEmpty()
 
         if (latest.isBlank()) {
             val uncertain = unknown.lastOrNull()?.text.orEmpty()
@@ -162,7 +148,7 @@ object LocalAiEngine {
 
         val recent = others.takeLast(5)
         val kind = intent(latest)
-        val boundary = recent.any { intent(it.text) == Intent.BOUNDARY }
+        val boundary = explicitBoundary
         val early = profile.warmthScore < 30 ||
             profile.relationStage.contains("初识") || profile.relationStage.contains("刚认识")
         val reciprocity = when {
@@ -173,8 +159,8 @@ object LocalAiEngine {
             else -> "双方近期都有发言，互动投入暂时相对均衡"
         }
 
-        val assessment: String
-        val rhythm: String
+        var assessment: String
+        var rhythm: String
         val best: String
         val playful: String
         val direct: String
@@ -232,7 +218,15 @@ object LocalAiEngine {
                 rhythm = "先回应问题本身，再根据关系阶段补充一小段真实信息；最后只留一个自然的延展入口。"
                 val holidayHomeQuestion = has(latest, listOf("过年", "春节", "新年")) &&
                     has(latest, listOf("回家", "回不回", "回去", "老家"))
-                if (holidayHomeQuestion) {
+                val meals = CoachReplyContract.mealChoices(latest)
+                if (meals.isNotEmpty()) {
+                    assessment = "对方在问你吃什么，并提供了具体选项。这是普通日常话题，可以轻松接住，不必强行撩。"
+                    rhythm = "先选一个符合你真实想法的答案，再自然把话题接回去。"
+                    best = "还没定呢，你这么一说我都有点馋了。你准备吃哪一个？"
+                    playful = "今晚偏想吃${meals.last()}，你说得我更想去吃了。"
+                    direct = if (meals.size > 1) "我想吃${meals.first()}，你呢？" else "我想吃${meals.first()}，你有什么推荐？"
+                    reason = "三条按真实情况选：没决定、想吃后一个或想吃前一个。回应最新晚饭选项，而不是套上一轮的问题。"
+                } else if (holidayHomeQuestion) {
                     best = "如果确定回家：‘我过年会回家，打算待到[时间]。你呢？’\n如果不回家：‘今年我应该不回家，准备[真实安排]。你过年怎么安排？’\n如果还没确定：‘还没完全定下来，要看[真实原因]。你已经安排好了吗？’"
                     playful = "你这是提前打听我的春节行程呀？我先交代：具体安排还得看实际情况。你呢？"
                     direct = "你问这个是想了解我的过年安排，还是你自己有春节计划想聊？"
@@ -283,7 +277,7 @@ object LocalAiEngine {
 
         return buildString {
             appendLine("【Grok Social · 本地军师】")
-            appendLine("分析模式：完全本地运行 · 未调用 DeepSeek · 不产生云端 Token 费用")
+            appendLine("分析模式：设备端规则备用（非大模型）· 不产生云端 Token 费用")
             modelFallbackReason?.let { appendLine("大模型状态：本次调用失败，已自动切换到本地备用分析（$it）") }
             appendLine("局势判断：$assessment")
             appendLine("节奏建议：$rhythm")
@@ -310,6 +304,33 @@ object LocalAiEngine {
         if (latest.isBlank()) return "分析：当前最新一条消息不是可确认的对方发言，或发送者归属不明确；不生成基于旧消息的延续话题。\n建议：等待对方新消息，或先核对最新消息归属。"
         if (intent(latest) == Intent.BOUNDARY) return "分析：对方最近表达了明确边界或不适。\n建议：停止主动联系，给对方空间。"
         return "分析：对方最近提到「${topic(latest)}」。\n建议：如果你有真实相关经历，可以分享一件具体小事；不必为了刷存在感而硬发消息。"
+    }
+
+    /** Explicit text/voice coaching request; never starts a paid cloud call. */
+    suspend fun answerCoachQuestion(context: Context, chatContext: String, question: String, contactName: String): String {
+        val current = CoachReplyContract.recentChat(chatContext, 360)
+        if (LocalModelRuntime.isReady) {
+            try {
+                val profile = RelationshipProfile.loadForContact(context, contactName)
+                val prompt = "你是中文沟通军师，直接回答用户的问题。自然、简短、诚实，尊重对方拒绝。不要虚构事实、不要操控。\n" +
+                    "用户问题：${question.takeLast(180)}\n" +
+                    "风格：${profile.personaStyle.take(45)}；关系阶段：${profile.relationStage.take(30)}\n" +
+                    "当前可确认对话：\n$current\n" +
+                    "先给具体建议，再给一句可发送的口语。如果没识别到聊天内容就明确说明。"
+                val answer = kotlinx.coroutines.withTimeoutOrNull(25_000L) {
+                    LocalModelRuntime.generate(prompt, "coach:${System.nanoTime()}")
+                }?.trim().orEmpty()
+                if (answer.isNotBlank()) return answer
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) { /* rule fallback remains available */ }
+        }
+        if (current.isBlank()) return "我还没读到当前聊天内容。先打开目标聊天页，让悬浮助手识别，再来问我怎么回复。"
+        val analysis = analyze(context, chatContext, useModel = false)
+        val replies = CoachReplyContract.replyOptions(analysis)
+        val rhythm = analysis.lineSequence().firstOrNull { it.startsWith("节奏建议：") }?.substringAfter("：").orEmpty()
+        return if (replies.isEmpty()) rhythm.ifBlank { analysis.take(260) }
+        else (rhythm + "\n如果符合你的真实情况，可以说：${replies.first()}").trim()
     }
 
     fun close() = Unit

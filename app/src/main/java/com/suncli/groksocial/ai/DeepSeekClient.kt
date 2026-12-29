@@ -102,7 +102,9 @@ object DeepSeekClient {
                 .put("messages", JSONArray()
                     .put(JSONObject().put("role", "system").put("content", systemPrompt))
                     .put(JSONObject().put("role", "user").put("content",
-                        RelationshipProfile.buildPromptContext(context) +
+                        RelationshipProfile.buildPromptContext(context, text.lineSequence()
+                            .firstOrNull { it.startsWith("[当前聊天对象] ") }
+                            ?.removePrefix("[当前聊天对象] ")?.trim().orEmpty()) +
                             "\n[消息归属约定：只信任本地标注的发送者及置信度；未知不可猜测。以下是当前可见对话]\n" +
                             text.takeLast(9000))))
             connection.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
@@ -128,6 +130,7 @@ object DeepSeekClient {
             } else {
                 JSONObject(response).optJSONArray("choices")?.optJSONObject(0)
                     ?.optJSONObject("message")?.optString("content")
+                    ?.takeIf { it.isNotBlank() }?.let { CoachReplyContract.normalize(it) }
                     ?.takeIf { it.isNotBlank() } ?: "DeepSeek 返回了空结果，请稍后重试。"
             }
         } finally {
