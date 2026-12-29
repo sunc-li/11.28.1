@@ -42,7 +42,7 @@ object LocalAiEngine {
         has(text, listOf("一起去", "约吗", "有空吗", "出来吗", "哪天见", "要不要去", "请你吃", "一起吃饭")) -> Intent.INVITATION
         has(text, listOf("你好看", "帅", "可爱", "喜欢你", "想你", "有魅力", "你真好", "好喜欢")) -> Intent.COMPLIMENT
         has(text, listOf("哈哈", "笑死", "逗你", "开玩笑", "真能贫", "嘴真甜", "😂", "🤣")) -> Intent.TEASING
-        text.endsWith("?") || text.endsWith("？") || has(text, listOf("吗", "怎么", "为什么", "哪儿", "哪里", "什么", "几点", "谁呀", "干嘛呢")) -> Intent.QUESTION
+        text.endsWith("?") || text.endsWith("？") || has(text, listOf("吗", "怎么", "为什么", "哪儿", "哪里", "什么", "几点", "谁呀", "干嘛呢", "还是", "是否", "是不是")) -> Intent.QUESTION
         text.length >= 12 && has(text, listOf("今天", "刚刚", "后来", "因为", "我觉得", "我以前", "我最近", "跟朋友", "工作上", "家里")) -> Intent.PERSONAL_SHARE
         text.length <= 3 || has(text, listOf("哦", "嗯", "好吧", "随便", "还行", "知道了")) -> Intent.DRY
         else -> Intent.NEUTRAL
@@ -109,6 +109,18 @@ object LocalAiEngine {
             }
         }
         val messages = parse(chatContext)
+        val chronologicalLatest = messages.lastOrNull()
+        // Never silently analyze an older incoming message when the newest visible
+        // message has ambiguous sender attribution. This was producing stale,
+        // generic suggestions for a previous chat turn.
+        if (chronologicalLatest?.sender == "未知") {
+            return buildString {
+                appendLine("【Grok Social · 本地识别待确认】")
+                appendLine("最新识别到的消息：${chronologicalLatest.text.take(120)}")
+                appendLine("这条消息的发送者暂时无法可靠判断，因此不会拿上一条旧消息冒充最新问题来生成回复。")
+                appendLine("请使用「纠正归属」将这条消息标记为对方或我发送，再重新分析。")
+            }
+        }
         val others = messages.filter { it.sender == "对方" }
         val mine = messages.filter { it.sender == "我" }
         val unknown = messages.filter { it.sender == "未知" }
