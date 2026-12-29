@@ -10,7 +10,8 @@ enum class ChatAppAdapter(
     val packageNames: Set<String>
 ) {
     WECHAT("微信", setOf("com.tencent.mm")),
-    QQ("QQ", setOf("com.tencent.mobileqq", "com.tencent.tim"));
+    QQ("QQ", setOf("com.tencent.mobileqq", "com.tencent.tim")),
+    DOUYIN("抖音", setOf("com.ss.android.ugc.aweme", "com.ss.android.ugc.aweme.lite"));
 
     companion object {
         fun resolve(packageName: String): ChatAppAdapter? =
