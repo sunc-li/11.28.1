@@ -632,6 +632,14 @@ class ScreenReaderService : AccessibilityService() {
             activeInstance?.let { runCatching { it.fillInput(text) }.getOrDefault(false) } ?: false
 
         /** Ask the single analysis owner to include the newest OCR supplement. */
+        /** Re-read the active accessibility tree after a sender override changes. */
+        fun requestCapture() {
+            val service = activeInstance ?: return
+            service.mainHandler.post {
+                if (!service.destroyed) service.safeCaptureActiveWindow()
+            }
+        }
+
         fun requestReanalysis() {
             val service = activeInstance ?: return
             service.mainHandler.post {
