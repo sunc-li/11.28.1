@@ -228,6 +228,10 @@ class ScreenReaderService : AccessibilityService() {
         }
 
         val (chatLines, contactName) = collectChatLines(root, prefs)
+        prefs.edit()
+            .putInt("accessibility_message_candidates", chatLines.size)
+            .putLong("accessibility_last_capture_at", System.currentTimeMillis())
+            .apply()
         if (contactName.isNotBlank()) {
             prefs.edit().putString("contact_display_name", contactName).apply()
         }
