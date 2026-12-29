@@ -53,20 +53,29 @@ object ChatHistoryStore {
         val before = try { readStrict(context,scope) } catch (_: Exception) { stop(); return 0 }
         if (before.size >= MAX) { stop(); return before.size }
         val merged = ChatHistoryCore.merge(before, safe, MAX)
-        if (merged.messages != before) {
-            val arr = JSONArray()
-            merged.messages.forEach { m ->
-                arr.put(JSONObject().put("sender",m.sender).put("text",m.text).put("visibleTime",m.visibleTime)
-                    .put("observedAt",m.observedAt).put("gapBefore",m.gapBefore))
-            }
-            val index = JSONArray()
-            (scopes(context) + scope).distinct().forEach {
-                index.put(JSONObject().put("source",it.source).put("contact",it.contact))
-            }
-            prefs(context).edit().putString("messages_" + key(scope), arr.toString()).putString("index", index.toString()).apply()
-        }
+        if (merged.messages != before) persist(context, scope, merged.messages)
         if (merged.messages.size >= MAX) stop()
         return merged.messages.size
+    }
+
+    @Synchronized fun enrichOcr(context: Context, scope: Scope, rows: List<HistoryMessage>): Int {
+        if (session != scope) return 0
+        val old = try { readStrict(context,scope) } catch (_: Exception) { stop(); return 0 }
+        val merged = ChatHistoryCore.enrichVisibleTimes(old, rows)
+        if (merged != old) persist(context, scope, merged)
+        return merged.size
+    }
+    private fun persist(context: Context, scope: Scope, messages: List<HistoryMessage>) {
+        val arr = JSONArray()
+        messages.forEach { m ->
+            arr.put(JSONObject().put("sender",m.sender).put("text",m.text).put("visibleTime",m.visibleTime)
+                .put("observedAt",m.observedAt).put("gapBefore",m.gapBefore))
+        }
+        val index = JSONArray()
+        (scopes(context) + scope).distinct().forEach {
+            index.put(JSONObject().put("source",it.source).put("contact",it.contact))
+        }
+        prefs(context).edit().putString("messages_" + key(scope), arr.toString()).putString("index", index.toString()).apply()
     }
 
     fun reviewNote(context: Context, scope: Scope): String = prefs(context).getString("review_" + key(scope), "").orEmpty()

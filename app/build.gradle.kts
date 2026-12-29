@@ -3,6 +3,14 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+val persistentStore = System.getenv("GROK_SIGNING_STORE_PATH").orEmpty()
+val persistentStorePassword = System.getenv("GROK_SIGNING_STORE_PASSWORD").orEmpty()
+val persistentAlias = System.getenv("GROK_SIGNING_KEY_ALIAS").orEmpty()
+val persistentKeyPassword = System.getenv("GROK_SIGNING_KEY_PASSWORD").orEmpty()
+val persistentSigning = listOf(persistentStore,persistentStorePassword,persistentAlias,persistentKeyPassword)
+require(persistentSigning.all { it.isBlank() } || persistentSigning.all { it.isNotBlank() }) { "Persistent signing configuration incomplete" }
+val usePersistentSigning = persistentSigning.all { it.isNotBlank() }
+
 android {
     namespace = "com.suncli.groksocial"
     compileSdk = 35
@@ -11,13 +19,27 @@ android {
         applicationId = "com.suncli.groksocial"
         minSdk = 26
         targetSdk = 35
-        versionCode = 33
-        versionName = "0.9.23"
+        versionCode = 34
+        versionName = "0.9.24"
     }
 
     buildFeatures { compose = true }
 
+    signingConfigs {
+        if (usePersistentSigning) {
+            create("persistentTest") {
+                storeFile = file(persistentStore)
+                storeType = "PKCS12"
+                storePassword = persistentStorePassword
+                keyAlias = persistentAlias
+                keyPassword = persistentKeyPassword
+            }
+        }
+    }
     buildTypes {
+        debug {
+            if (usePersistentSigning) signingConfig = signingConfigs.getByName("persistentTest")
+        }
         release {
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
@@ -47,6 +69,9 @@ dependencies {
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     implementation("com.google.mlkit:text-recognition-chinese:16.0.1")
+    implementation("com.google.mlkit:image-labeling:17.0.9")
+    implementation("com.alphacephei:vosk-android:0.3.75@aar")
+    implementation("net.java.dev.jna:jna:5.18.1@aar")
     implementation("com.google.ai.edge.litertlm:litertlm-android:0.21.0")
     implementation("com.google.guava:guava:33.7.2-android")
     debugImplementation("androidx.compose.ui:ui-tooling")

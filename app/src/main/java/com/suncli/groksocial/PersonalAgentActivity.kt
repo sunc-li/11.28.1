@@ -28,6 +28,8 @@ import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import androidx.core.content.ContextCompat
 import com.suncli.groksocial.ai.LocalModelRuntime
+import com.suncli.groksocial.ai.LocalVoiceTranscriber
+import java.util.concurrent.atomic.AtomicBoolean
 import com.suncli.groksocial.ai.CommunicationCoach
 import com.suncli.groksocial.ai.PersonalMemory
 import com.suncli.groksocial.ai.PersonalMemoryRecall
@@ -63,6 +65,7 @@ private fun PersonalAgentScreen(initialPractice: Boolean = false, onBack: () -> 
     var generating by remember { mutableStateOf(false) }
     var listening by remember { mutableStateOf(false) }
     var recognizer by remember { mutableStateOf<SpeechRecognizer?>(null) }
+    val micRunning = remember { AtomicBoolean(false) }
     var tts by remember { mutableStateOf<TextToSpeech?>(null) }
     var voiceReady by remember { mutableStateOf(false) }
     var deleteId by remember { mutableStateOf<String?>(null) }
@@ -91,6 +94,7 @@ private fun PersonalAgentScreen(initialPractice: Boolean = false, onBack: () -> 
         }
         tts = engine
         onDispose {
+            micRunning.set(false)
             recognizer?.cancel()
             recognizer?.destroy()
             engine?.stop()
@@ -104,38 +108,22 @@ private fun PersonalAgentScreen(initialPractice: Boolean = false, onBack: () -> 
     }
 
     fun startSpeech() {
-        if (Build.VERSION.SDK_INT < 31 || !SpeechRecognizer.isOnDeviceRecognitionAvailable(context)) {
-            status = "手机尚无可用的离线语音识别服务，请使用文字或系统输入法。这里不会自动改用云端识别。"
-            return
-        }
-        try {
-            tts?.stop()
-            val sr = recognizer ?: SpeechRecognizer.createOnDeviceSpeechRecognizer(context).also { recognizer = it }
-            sr.setRecognitionListener(object : RecognitionListener {
-                override fun onReadyForSpeech(params: Bundle?) { listening = true; status = "正在本机聆听…" }
-                override fun onBeginningOfSpeech() {}
-                override fun onRmsChanged(rmsdB: Float) {}
-                override fun onBufferReceived(buffer: ByteArray?) {}
-                override fun onEndOfSpeech() { status = "正在转成文字…" }
-                override fun onError(error: Int) { listening = false; status = "离线语音识别未完成（$error），请重试或输入文字。" }
-                override fun onResults(results: Bundle?) {
-                    listening = false
-                    val text = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
-                    draft = (draft + if (draft.isBlank()) text else "\n$text").take(4000)
-                    status = "请确认识别文字后再开始对话。"
+        if (!micRunning.compareAndSet(false,true)) return
+        tts?.stop()
+        listening = true
+        status = "正在准备内置中文语音模型，准备好后说话；可随时点击停止。"
+        scope.launch {
+            try {
+                val text = LocalVoiceTranscriber.microphone(context, { micRunning.get() }) { partial ->
+                    scope.launch { if (micRunning.get()) status = if (partial.isBlank()) "正在本机聆听…" else "识别中：$partial" }
                 }
-                override fun onPartialResults(partialResults: Bundle?) {}
-                override fun onEvent(eventType: Int, params: Bundle?) {}
-            })
-            listening = true
-            sr.startListening(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE, "zh-CN")
-                putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
-            })
-        } catch (_: Exception) {
-            listening = false
-            status = "离线语音启动失败，可以继续输入文字。"
+                if (text.isNotBlank()) {
+                    draft = (draft + if (draft.isBlank()) text else "\n$text").take(4000)
+                    status = "请确认本机转写文字后继续聊天。"
+                } else status = "没有识别到清晰中文语音，请重试或使用文字。"
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Throwable) { status = "内置语音暂不可用，请使用文字；没有自动上传语音。" }
+            finally { micRunning.set(false); listening=false }
         }
     }
     val micPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -297,9 +285,10 @@ private fun PersonalAgentScreen(initialPractice: Boolean = false, onBack: () -> 
                                 enabled = pending == null && !generating && storageReady, modifier = Modifier.fillMaxWidth())
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 OutlinedButton(onClick = {
-                                    if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) startSpeech()
+                                    if (listening) micRunning.set(false)
+                                    else if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) startSpeech()
                                     else micPermission.launch(Manifest.permission.RECORD_AUDIO)
-                                }, enabled = pending == null && !generating && !listening && storageReady) { Text(if (listening) "正在聆听" else "语音输入") }
+                                }, enabled = pending == null && !generating && storageReady) { Text(if (listening) "停止语音" else "语音输入") }
                                 Button(onClick = { interview() }, enabled = pending == null && draft.isNotBlank() && !generating && !listening && storageReady) { Text(if (practice) "一起分析" else "发送并继续聊") }
                             }
                         }

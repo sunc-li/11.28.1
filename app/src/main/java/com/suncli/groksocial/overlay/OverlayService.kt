@@ -125,7 +125,10 @@ class OverlayService : Service() {
                     "已读取到聊天内容，正在生成建议…"
                 else -> "暂时没有读取到聊天文字。请查看上方识别状态与候选数；若系统撤回截图授权，可点重新授权截图。"
             }
-            content?.text = (profileHeader + text).take(2600)
+            val visuals = if (ScreenCaptureGate.allowsAnalysis()) prefs.getString("latest_visual_evidence","").orEmpty() else ""
+            val playback = if (ScreenCaptureGate.allowsAnalysis()) prefs.getString("latest_playback_text","").orEmpty() else ""
+            val playbackState = if (ScreenCaptureGate.enabled) prefs.getString("playback_state","").orEmpty() else ""
+            content?.text = (profileHeader + text + (if (visuals.isNotBlank()) "\n\n" + visuals else "") + (if (playbackState.isNotBlank()) "\n播放语音：" + playbackState else "") + (if (playback.isNotBlank()) "\n转写（归属未确认）：" + playback else "")).take(3800)
             val chat = prefs.getString("latest_text", "").orEmpty()
             val roadmap = RelationshipRoadmap.evaluate(relationship.relationStage, chat)
             val marks = RelationshipProgressStore.load(this@OverlayService, detectedContact)
@@ -333,7 +336,7 @@ class OverlayService : Service() {
                 }
                 val source = p.getString("source_package","").orEmpty()
                 val contact = p.getString("contact_display_name","").orEmpty()
-                if (!ScreenCaptureGate.enabled || source.isBlank() || contact.isBlank() || p.getInt("accessibility_message_candidates",0) <= 0) {
+                if (!ScreenCaptureGate.enabled || source.isBlank() || contact.isBlank() || (p.getInt("accessibility_message_candidates",0) <= 0 && p.getInt("ocr_message_candidates",0) <= 0)) {
                     Toast.makeText(this@OverlayService, "先开启聊天识别并确认当前联系人", Toast.LENGTH_SHORT).show()
                     return@setOnClickListener
                 }
@@ -397,6 +400,34 @@ class OverlayService : Service() {
         stageActions.addView(stageCopy, LinearLayout.LayoutParams(0,dp(38),1f))
         stageActions.addView(stageMark, LinearLayout.LayoutParams(0,dp(38),1f))
         scrollContent.addView(stageActions)
+        val media = Button(this).apply {
+            text = "分析图片 / 语音文件"; textSize = 10f
+            setOnClickListener { startActivity(Intent(this@OverlayService,com.suncli.groksocial.MediaInsightActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+        }
+        scrollContent.addView(media,LinearLayout.LayoutParams(-1,dp(36)))
+        val audioActions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val playbackStart = Button(this).apply {
+            text = "转写播放语音"; textSize = 10f
+            setOnClickListener {
+                val p = getSharedPreferences("local_screen_context", MODE_PRIVATE)
+                if (!ScreenCaptureGate.allowsAnalysis() || !p.getBoolean("manual_screen_recognition",false)) {
+                    Toast.makeText(this@OverlayService,"请先开启聊天与截图识别",Toast.LENGTH_SHORT).show();return@setOnClickListener
+                }
+                if (androidx.core.content.ContextCompat.checkSelfPermission(this@OverlayService,android.Manifest.permission.RECORD_AUDIO)!=android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                    Toast.makeText(this@OverlayService,"需先在系统应用权限中允许录音，播放转写不会使用麦克风",Toast.LENGTH_LONG).show();return@setOnClickListener
+                }
+                startService(Intent(this@OverlayService,com.suncli.groksocial.capture.ScreenOcrService::class.java).apply { action = com.suncli.groksocial.capture.ScreenOcrService.ACTION_PLAYBACK_START })
+            }
+        }
+        val playbackStop = Button(this).apply {
+            text = "停止转写"; textSize = 10f
+            setOnClickListener {
+                if (getSharedPreferences("local_screen_context",MODE_PRIVATE).getBoolean("manual_screen_recognition",false))
+                    startService(Intent(this@OverlayService,com.suncli.groksocial.capture.ScreenOcrService::class.java).apply { action = com.suncli.groksocial.capture.ScreenOcrService.ACTION_PLAYBACK_STOP })
+            }
+        }
+        audioActions.addView(playbackStart,LinearLayout.LayoutParams(0,dp(37),1f));audioActions.addView(playbackStop,LinearLayout.LayoutParams(0,dp(37),1f))
+        scrollContent.addView(audioActions)
         scroll.addView(scrollContent)
         body!!.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
         val resizeRow = LinearLayout(this).apply { gravity = Gravity.END }

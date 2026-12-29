@@ -53,6 +53,24 @@ object ChatHistoryCore {
         return HistoryMerge(merged, extra.size, gap)
     }
 
+    /** Enrich known rows using unique, same-direction, exact text matches in the recent window.
+     * Do not append another channel's frame, guess identity or overwrite a different visible label. */
+    fun enrichVisibleTimes(existing: List<HistoryMessage>, supplement: List<HistoryMessage>): List<HistoryMessage> {
+        if (existing.isEmpty()) return existing
+        val updated = existing.toMutableList()
+        val from = (updated.size - 80).coerceAtLeast(0)
+        supplement.filter { it.visibleTime.isNotBlank() && it.sender != "未知" }.forEach { observed ->
+            val matches = (from until updated.size).filter { i ->
+                updated[i].sender == observed.sender && updated[i].text == observed.text
+            }
+            if (matches.size == 1) {
+                val i = matches.first()
+                if (updated[i].visibleTime.isBlank()) updated[i] = updated[i].copy(visibleTime = observed.visibleTime)
+            }
+        }
+        return updated
+    }
+
     data class Review(val evidence: String, val phaseCandidate: String, val next: String)
     fun review(history: List<HistoryMessage>): Review {
         val recent = history.takeLast(160)

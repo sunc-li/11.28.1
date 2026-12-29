@@ -28,6 +28,25 @@ import com.suncli.groksocial.accessibility.ChatBubbleClassifier
 import com.suncli.groksocial.accessibility.MessageAttribution
 import com.suncli.groksocial.accessibility.ScreenReaderService
 import com.suncli.groksocial.accessibility.ScreenCaptureGate
+import com.suncli.groksocial.ai.ChatHistoryStore
+import com.suncli.groksocial.ai.ChatHistoryCore
+import com.suncli.groksocial.ai.HistoryMessage
+import com.suncli.groksocial.ai.LocalVisualInsight
+import com.suncli.groksocial.ai.LocalVoiceTranscriber
+import android.Manifest
+import android.content.pm.PackageManager
+import android.media.AudioAttributes
+import android.media.AudioFormat
+import android.media.AudioPlaybackCaptureConfiguration
+import android.media.AudioRecord
+import androidx.core.content.ContextCompat
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import android.os.SystemClock
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -40,6 +59,12 @@ class ScreenOcrService : Service() {
     private var handler: Handler? = null
     private val processing = AtomicBoolean(false)
     private var lastOcrAt = 0L
+    private val visualJobs = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val visualBusy = AtomicBoolean(false)
+    private var lastVisualScope: CaptureScope? = null
+    @Volatile private var playbackRequested = false
+    @Volatile private var playbackRecorder: AudioRecord? = null
+    private var playbackJob: Job? = null
     @Volatile private var destroying = false
     @Volatile private var stoppedBySystem = false
     private var startupFailed = false
@@ -49,6 +74,8 @@ class ScreenOcrService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent == null) { stopSelf(); return START_NOT_STICKY }
+        if (intent.action == ACTION_PLAYBACK_START) { startPlayback(); return START_NOT_STICKY }
+        if (intent.action == ACTION_PLAYBACK_STOP) { stopPlayback(); return START_NOT_STICKY }
         startForegroundCompat()
         val code = intent.getIntExtra(EXTRA_RESULT_CODE, 0)
         @Suppress("DEPRECATION")
@@ -75,6 +102,86 @@ class ScreenOcrService : Service() {
         return START_NOT_STICKY
     }
 
+    private fun stopPlayback() {
+        playbackRequested = false
+        runCatching { playbackRecorder?.stop() }
+    }
+
+    /** Only explicitly requested, UID-scoped, Android-permitted playback; never records the mic. */
+    private fun startPlayback() {
+        val prefs = getSharedPreferences("local_screen_context", MODE_PRIVATE)
+        if (playbackJob?.isActive == true) return
+        val activeProjection = projection
+        val scope = ScreenReaderService.currentOcrScope()
+        if (Build.VERSION.SDK_INT < 29 || activeProjection == null || scope == null ||
+            !ScreenCaptureGate.allowsAnalysis() ||
+            ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            prefs.edit().putString("playback_state","请开启聊天与截图识别、授予录音权限并进入目标会话；此设备需Android 10以上。").apply()
+            return
+        }
+        val uid = runCatching { packageManager.getApplicationInfo(scope.sourcePackage,0).uid }.getOrNull()
+        if (uid == null) {
+            prefs.edit().putString("playback_state","无法确认目标应用，未录制任何音频。").apply()
+            return
+        }
+        playbackRequested = true
+        prefs.edit().putString("latest_playback_text","").putString("playback_state","正在准备离线中文语音模型，请等提示再播放语音。").apply()
+        playbackJob = visualJobs.launch {
+            var recorder: AudioRecord? = null
+            var result = ""
+            var lostScope = false
+            try {
+                LocalVoiceTranscriber.Session(this@ScreenOcrService).use { session ->
+                    if (!playbackRequested || destroying || !ScreenCaptureGate.allowsAnalysis()) return@launch
+                    val current = ScreenReaderService.currentOcrScope()
+                    if (current?.sourcePackage != scope.sourcePackage || current?.contact != scope.contact) { lostScope = true; return@launch }
+                    val config = AudioPlaybackCaptureConfiguration.Builder(activeProjection)
+                        .addMatchingUid(uid)
+                        .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
+                        .addMatchingUsage(AudioAttributes.USAGE_GAME)
+                        .addMatchingUsage(AudioAttributes.USAGE_UNKNOWN)
+                        .build()
+                    val audioFormat = AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                        .setSampleRate(16000).setChannelMask(AudioFormat.CHANNEL_IN_MONO).build()
+                    val min = AudioRecord.getMinBufferSize(16000,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT)
+                    require(min > 0) { "设备不支持16kHz播放音频读取。" }
+                    val read = AudioRecord.Builder().setAudioFormat(audioFormat).setBufferSizeInBytes(maxOf(min,6400))
+                        .setAudioPlaybackCaptureConfig(config).build()
+                    recorder = read; playbackRecorder = read
+                    require(read.state==AudioRecord.STATE_INITIALIZED) { "系统未开放播放音频捕获。" }
+                    if (!playbackRequested || !ScreenCaptureGate.allowsAnalysis()) return@launch
+                    read.startRecording()
+                    prefs.edit().putString("playback_state","仅当前应用允许捕获的播放语音，最长20秒；请播放语音，或点停止。").apply()
+                    val buffer=ShortArray(3200)
+                    val deadline=SystemClock.elapsedRealtime()+20_000L
+                    var audiblyNonzero=false
+                    while(playbackRequested && !destroying && ScreenCaptureGate.allowsAnalysis() && SystemClock.elapsedRealtime()<deadline) {
+                        val nowScope=ScreenReaderService.currentOcrScope()
+                        if(nowScope?.sourcePackage!=scope.sourcePackage || nowScope?.contact!=scope.contact){lostScope=true;break}
+                        val n=read.read(buffer,0,buffer.size,AudioRecord.READ_NON_BLOCKING)
+                        if(n<0)break
+                        if(n>0){
+                            val data=if(n==buffer.size) buffer else buffer.copyOf(n)
+                            if(data.any{ kotlin.math.abs(it.toInt())>80 }) audiblyNonzero=true
+                            result=session.accept(data)
+                        }else kotlinx.coroutines.delay(30L)
+                    }
+                    if (!lostScope && ScreenCaptureGate.allowsAnalysis()) {
+                        result=session.finish()
+                        val message = if(result.isNotBlank()) "离线转写完成，请核对并确认发送者。" else if(!audiblyNonzero) "没有读到目标应用允许捕获的音频；该语音可能受系统或应用限制。可主动选择音频文件转写。" else "已读取允许的播放音频，但没有识别到清晰话语。"
+                        prefs.edit().putString("latest_playback_text",result.take(3000)).putString("playback_state",message).apply()
+                    }
+                }
+            } catch(cancelled:CancellationException){throw cancelled}
+            catch(error:Throwable){prefs.edit().putString("playback_state","播放语音转写暂不可用：${error.message ?: "设备/应用未开放"}").apply()}
+            finally{
+                runCatching{recorder?.stop()}; runCatching{recorder?.release()}
+                playbackRecorder=null;playbackRequested=false
+                if(lostScope || !ScreenCaptureGate.allowsAnalysis()) prefs.edit().putString("latest_playback_text","").putString("playback_state","会话切换或识别已暂停，停止播放转写。").apply()
+            }
+        }
+    }
+
     private fun startCapture() {
         val metrics = DisplayMetrics()
         @Suppress("DEPRECATION")
@@ -87,7 +194,8 @@ class ScreenOcrService : Service() {
         imageReader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2)
         imageReader!!.setOnImageAvailableListener({ reader ->
             val image = reader.acquireLatestImage() ?: return@setOnImageAvailableListener
-            if (!ScreenCaptureGate.allowsAnalysis()) { image.close(); return@setOnImageAvailableListener }
+            val scanning = ScreenCaptureGate.historyPaused && ChatHistoryStore.active() != null
+            if (!ScreenCaptureGate.canRead() || (ScreenCaptureGate.historyPaused && !scanning)) { image.close(); return@setOnImageAvailableListener }
             if (System.currentTimeMillis() - lastOcrAt < 900L || !processing.compareAndSet(false, true)) { image.close(); return@setOnImageAvailableListener }
             lastOcrAt = System.currentTimeMillis()
             val scope = ScreenReaderService.currentOcrScope()
@@ -104,6 +212,25 @@ class ScreenOcrService : Service() {
                 val bitmap = Bitmap.createBitmap(padded, 0, 0, width, height)
                 if (bitmap !== padded) padded.recycle()
                 image.close()
+                if (!scanning && scope !== lastVisualScope && !visualBusy.get()) {
+                    val region = ScreenReaderService.currentImageRegion(scope)
+                    if (region != null && region.left >= 0 && region.top >= 0 && region.right <= width && region.bottom <= height && region.width() >= 32 && region.height() >= 32 &&
+                        visualBusy.compareAndSet(false,true)) {
+                        lastVisualScope = scope
+                        try {
+                            val crop = Bitmap.createBitmap(bitmap,region.left,region.top,region.width(),region.height())
+                            val copy = if (crop === bitmap) crop.copy(Bitmap.Config.ARGB_8888,false) else crop
+                            visualJobs.launch {
+                                try {
+                                    val evidence = LocalVisualInsight.inspectBitmap(copy)
+                                    val brief = (evidence.visibleText.take(200) + if (evidence.labels.isNotEmpty()) "\n候选类别：" + evidence.labels.take(4).joinToString("、") else "").trim()
+                                    if (brief.isNotBlank()) ScreenReaderService.acceptVisualEvidence(scope,"可见图片区域候选（未确认发送者或表情含义）：" + brief,frameAt)
+                                } catch (_: Throwable) { if (!copy.isRecycled) copy.recycle() }
+                                finally { visualBusy.set(false) }
+                            }
+                        } catch (_: Throwable) { visualBusy.set(false) }
+                    }
+                }
                 recognizer.process(InputImage.fromBitmap(bitmap, 0))
                     .addOnSuccessListener { result ->
                         if (destroying || stoppedBySystem) return@addOnSuccessListener
@@ -111,11 +238,17 @@ class ScreenOcrService : Service() {
                         val screenHeight = height
                         val allLines = result.textBlocks.flatMap { it.lines }
                             .sortedWith(compareBy({ it.boundingBox?.top ?: Int.MAX_VALUE }, { it.boundingBox?.left ?: Int.MAX_VALUE }))
-                        val directionalLines = allLines.mapNotNull { line ->
+                        val historyLabels = allLines.mapNotNull { line ->
+                            val b = line.boundingBox ?: return@mapNotNull null
+                            val text = line.text.trim()
+                            if (ChatHistoryCore.isVisibleTimeLabel(text) && kotlin.math.abs((b.left+b.right)/2-screenWidth/2) <= screenWidth*0.15f && b.top >= screenHeight*0.14f && b.bottom <= scope.composerTop) b.top to text else null
+                        }
+                        val observed = System.currentTimeMillis()
+                        val rows = allLines.mapNotNull { line ->
                                 val value = line.text.trim()
                                 val bounds = line.boundingBox
                                 if (bounds == null || isCoachOverlayText(value) ||
-                                    value == "复制" || value == "填入" ||
+                                    value == "复制" || value == "填入" || historyLabels.any { it.first == bounds.top && it.second == value } ||
                                     !ChatBubbleClassifier.ocrLineAllowed(
                                         value, bounds.left, bounds.top, bounds.right, bounds.bottom,
                                         screenWidth, screenHeight, scope.composerTop
@@ -125,11 +258,14 @@ class ScreenOcrService : Service() {
                                     val attribution = MessageAttribution.classify(
                                         bounds.left, bounds.right, screenWidth
                                     )
-                                    "${attribution.sender.label}：$value"
+                                    HistoryMessage(attribution.sender.label, value, historyLabels.filter { it.first < bounds.top }.maxByOrNull { it.first }?.second.orEmpty(), observed)
                                 }
                             }
-                        val text = directionalLines.takeLast(60).joinToString("\n")
-                        ScreenReaderService.acceptOcr(scope, text, directionalLines.size, frameAt)
+                        if (scanning) ScreenReaderService.acceptHistoryOcr(scope, rows.takeLast(60), frameAt)
+                        else {
+                            val text = rows.takeLast(60).joinToString("\n") { "${it.sender}：${it.text}" }
+                            ScreenReaderService.acceptOcr(scope, text, rows.size, frameAt)
+                        }
                     }
                     .addOnCompleteListener {
                         bitmap.recycle()
@@ -194,6 +330,8 @@ class ScreenOcrService : Service() {
     }
 
     override fun onDestroy() {
+        stopPlayback()
+        visualJobs.cancel()
         destroying = true
         virtualDisplay?.release()
         imageReader?.close()
@@ -216,6 +354,8 @@ class ScreenOcrService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     companion object {
+        const val ACTION_PLAYBACK_START = "com.suncli.groksocial.PLAYBACK_START"
+        const val ACTION_PLAYBACK_STOP = "com.suncli.groksocial.PLAYBACK_STOP"
         const val EXTRA_RESULT_CODE = "capture_result_code"
         const val EXTRA_RESULT_DATA = "capture_result_data"
     }

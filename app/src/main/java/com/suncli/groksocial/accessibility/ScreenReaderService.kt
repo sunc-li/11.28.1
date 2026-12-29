@@ -49,6 +49,8 @@ class ScreenReaderService : AccessibilityService() {
     private var idleGeneration = 0
     private var destroyed = false
     @Volatile private var ocrScope: CaptureScope? = null
+    private var historyAccessibilityKnown = false
+    @Volatile private var activeImageRegion: Rect? = null
 
     private data class ChatLine(
         val text: String,
@@ -65,7 +67,8 @@ class ScreenReaderService : AccessibilityService() {
         val inputText: String = "",
         val keyboardVisible: Boolean = false,
         val imageDescriptions: List<String> = emptyList(),
-        val composerTop: Int? = null
+        val composerTop: Int? = null,
+        val imageRegion: Rect? = null
     )
 
     private val pollWindow = object : Runnable {
@@ -148,6 +151,7 @@ class ScreenReaderService : AccessibilityService() {
     private fun clearCapture(prefs: android.content.SharedPreferences, reason: String) {
         ChatHistoryStore.stop()
         ocrScope = null
+        activeImageRegion = null
         lastSnapshot = ""
         lastDraft = ""
         lastFocusState = false
@@ -160,7 +164,7 @@ class ScreenReaderService : AccessibilityService() {
         mainHandler.removeCallbacks(idleCheck)
         prefs.edit().putString("latest_text", "").putString("latest_analysis", "")
             .putString("latest_ocr_text", "").putString("contact_display_name", "")
-            .putString("idle_openers", "").putString("image_openers", "")
+            .putString("idle_openers", "").putString("image_openers", "").putString("latest_visual_evidence", "")
             .putString("last_incoming_message", "").putLong("last_incoming_at", 0L)
             .putString("idle_shown_for", "").putInt("ocr_message_candidates", 0)
             .putInt("accessibility_message_candidates", 0)
@@ -260,6 +264,7 @@ class ScreenReaderService : AccessibilityService() {
 
         val inspectedUi = inspectUi(root)
         val uiState = if (weChat != null) inspectedUi.copy(composerTop = weChat.composerTop) else inspectedUi
+        activeImageRegion = uiState.imageRegion?.takeIf { region -> uiState.composerTop != null && region.bottom <= uiState.composerTop }?.let { Rect(it) }
         val composeActive = isSupportedChatApp(sourcePackage) && uiState.inputFocused && uiState.keyboardVisible
         prefs.edit().putBoolean("input_focused", uiState.inputFocused)
             .putBoolean("keyboard_visible", uiState.keyboardVisible)
@@ -315,11 +320,16 @@ class ScreenReaderService : AccessibilityService() {
         val snapshot = if (transcript.isBlank()) "" else header + transcript.takeLast(8800)
         if (ScreenCaptureGate.historyPaused) {
             // Scrolling old messages must never drive live suggestions, cloud calls or one-tap replies.
-            ocrScope = null
+            val historyOcrScope = if (ChatHistoryStore.active() == historyScope && contactName.isNotBlank() && uiState.composerTop != null)
+                CaptureScope(sourcePackage, root.windowId, contactName, snapshot, uiState.composerTop) else null
+            if (ocrScope != historyOcrScope) ocrScope = historyOcrScope
             analysisGeneration++; idleGeneration++
             analysisJob?.cancel(); idleJob?.cancel()
             mainHandler.removeCallbacks(idleCheck)
-            val count = if (ChatHistoryStore.active() == historyScope && contactName.isNotBlank() && uiState.composerTop != null) {
+            historyAccessibilityKnown = chatLines.any { it.attribution.sender.label == "我" || it.attribution.sender.label == "对方" }
+            val ocrEnabled = prefs.getBoolean("manual_screen_recognition", false)
+            val count = if (ChatHistoryStore.active() == historyScope && contactName.isNotBlank() && uiState.composerTop != null &&
+                (historyAccessibilityKnown || !ocrEnabled)) {
                 val now = System.currentTimeMillis()
                 ChatHistoryStore.record(this, historyScope, chatLines.map {
                     HistoryMessage(it.attribution.sender.label, normalizeChatText(it.text), it.visibleTime, now)
@@ -329,7 +339,6 @@ class ScreenReaderService : AccessibilityService() {
             prefs.edit().putString("latest_text", "").putString("latest_analysis", "")
                 .putString("latest_ocr_text", "").putString("idle_openers", "")
                 .putBoolean("compose_active", false).putBoolean("input_focused", false)
-                .putInt("ocr_message_candidates", 0)
                 .putString("analysis_state", AnalysisState.IDLE)
                 .putInt("history_count", if (count > 0) count else prefs.getInt("history_count", 0))
                 .putString("capture_state", if (ChatHistoryStore.active() != null) "正在整理可见历史；实时建议暂停" else "历史整理已停止；回到最新消息后手动恢复")
@@ -341,7 +350,7 @@ class ScreenReaderService : AccessibilityService() {
             else null
         if (scope != ocrScope) {
             ocrScope = scope
-            prefs.edit().putString("latest_ocr_text", "").putInt("ocr_message_candidates", 0).apply()
+            prefs.edit().putString("latest_ocr_text", "").putString("latest_visual_evidence", "").putInt("ocr_message_candidates", 0).apply()
             if (snapshot.isBlank()) {
                 lastSnapshot = ""
                 analysisGeneration++
@@ -793,6 +802,8 @@ class ScreenReaderService : AccessibilityService() {
         var draft = ""
         var composerTop: Int? = null
         val descriptions = mutableListOf<String>()
+        val imageRegions = mutableListOf<Rect>()
+        val metrics = realDisplayMetrics()
         fun visit(node: AccessibilityNodeInfo?, depth: Int) {
             if (node == null || depth > 20 || descriptions.size > 40) return
             val editable = node.isEditable || node.className?.toString()?.contains("EditText", true) == true
@@ -809,11 +820,18 @@ class ScreenReaderService : AccessibilityService() {
             if (desc.isNotBlank() && (cls.contains("Image", true) || desc.contains("照片") ||
                     desc.contains("图片") || desc.contains("头像") || desc.contains("相册"))) {
                 descriptions.add(desc.take(120))
+                if (listOf("图片","照片","表情包","表情图片","photo","image message").any { it in desc } &&
+                    listOf("头像","按钮","相册","背景").none { it in desc }) {
+                    val bounds = Rect(); node.getBoundsInScreen(bounds)
+                    if (bounds.width() >= metrics.widthPixels * 0.14f && bounds.height() >= metrics.widthPixels * 0.12f &&
+                        bounds.top >= metrics.heightPixels * 0.14f && bounds.bottom <= metrics.heightPixels * 0.86f &&
+                        bounds.left >= 0 && bounds.right <= metrics.widthPixels) imageRegions.add(bounds)
+                }
             }
             for (i in 0 until node.childCount) visit(node.getChild(i), depth + 1)
         }
         visit(root, 0)
-        return UiState(focused, draft, keyboardVisible, descriptions.distinct(), composerTop)
+        return UiState(focused, draft, keyboardVisible, descriptions.distinct(), composerTop, imageRegions.maxByOrNull { it.bottom })
     }
 
     private fun updateImageOpeners(snapshot: String, descriptions: List<String>, prefs: android.content.SharedPreferences) {
@@ -891,6 +909,14 @@ class ScreenReaderService : AccessibilityService() {
         @Volatile private var activeInstance: ScreenReaderService? = null
 
         fun currentOcrScope(): CaptureScope? = activeInstance?.ocrScope
+        fun currentImageRegion(scope: CaptureScope): Rect? = activeInstance?.let { if (it.ocrScope === scope && ScreenCaptureGate.allowsAnalysis()) it.activeImageRegion?.let(::Rect) else null }
+        fun acceptVisualEvidence(scope: CaptureScope, evidence: String, frameAt: Long) {
+            val service = activeInstance ?: return
+            service.mainHandler.post {
+                if (!ScreenCaptureGate.allowsAnalysis() || service.destroyed || !CaptureScope.accepts(scope, service.ocrScope, frameAt, android.os.SystemClock.elapsedRealtime())) return@post
+                service.getSharedPreferences("local_screen_context", MODE_PRIVATE).edit().putString("latest_visual_evidence", evidence.take(650)).apply()
+            }
+        }
 
         fun invalidateOcr() {
             val service = activeInstance ?: return
@@ -910,6 +936,23 @@ class ScreenReaderService : AccessibilityService() {
                     prefs.edit().putString("latest_text", base).putString("latest_analysis", "").apply()
                     if (base.isNotBlank()) service.scheduleAnalysis(base, prefs)
                 }
+            }
+        }
+
+        fun acceptHistoryOcr(scope: CaptureScope, rows: List<HistoryMessage>, frameAt: Long) {
+            val service = activeInstance ?: return
+            service.mainHandler.post {
+                if (service.destroyed || !ScreenCaptureGate.canRead() || !ScreenCaptureGate.historyPaused) return@post
+                val prefs = service.getSharedPreferences("local_screen_context", MODE_PRIVATE)
+                if (!prefs.getBoolean("manual_screen_recognition", false)) return@post
+                val target = ChatHistoryStore.Scope(scope.sourcePackage, scope.contact)
+                if (ChatHistoryStore.active() != target) return@post
+                service.safeCaptureActiveWindow()
+                if (ChatHistoryStore.active() != target ||
+                    !CaptureScope.accepts(scope, service.ocrScope, frameAt, android.os.SystemClock.elapsedRealtime())) return@post
+                val size = if (service.historyAccessibilityKnown) ChatHistoryStore.enrichOcr(service,target,rows)
+                    else ChatHistoryStore.record(service,target,rows)
+                prefs.edit().putInt("history_count",size).putInt("ocr_message_candidates",rows.size).apply()
             }
         }
 

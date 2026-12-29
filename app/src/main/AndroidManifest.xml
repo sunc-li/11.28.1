@@ -8,6 +8,9 @@
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <queries>
+        <package android:name="com.tencent.mm"/>
+        <package android:name="com.tencent.mobileqq"/>
+        <package android:name="com.ss.android.ugc.aweme"/>
         <intent>
             <action android:name="android.speech.RecognitionService" />
         </intent>
@@ -26,6 +29,17 @@
         <uses-native-library
             android:name="libOpenCL.so"
             android:required="false" />
+        <activity
+            android:name=".MediaInsightActivity"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <data android:mimeType="image/*"/>
+                <data android:mimeType="audio/*"/>
+                <data android:mimeType="video/*"/>
+            </intent-filter>
+        </activity>
         <activity
             android:name=".ChatHistoryActivity"
             android:exported="false" />

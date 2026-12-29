@@ -9,3 +9,10 @@
 - License: Apache License 2.0. Full license text is packaged alongside the weights in the complete APK.
 
 The complete Android CI APK includes the unchanged model asset, copied and verified into app-private storage on first launch. No network is needed to prepare or use it; the optional manual model import and opt-in cloud enhancement remain separate. The model is a compact baseline, not evidence of device performance or conversation quality.
+
+
+### Vosk
+Vosk Android 0.3.75 and Mandarin model `vosk-model-small-cn-0.22`, Alpha Cephei, Apache License 2.0. Model source: https://alphacephei.com/vosk/models ; code: https://github.com/alphacep/vosk-api . The original model archive is bundled unchanged and hash-pinned. See assets/models/LICENSE.txt.
+
+### On-device vision
+Google ML Kit Chinese Text Recognition and bundled Image Labeling are used via their official Android libraries, subject to their applicable terms. Labels are coarse evidence, not inferred identity or emotion. https://developers.google.com/ml-kit/vision/image-labeling/android

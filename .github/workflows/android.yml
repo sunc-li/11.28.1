@@ -29,7 +29,28 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '9.3.1'
+      - name: Prepare optional persistent signing
+        env:
+          KEYSTORE_B64: ${{ secrets.GROK_SIGNING_KEYSTORE_B64 }}
+          GROK_SIGNING_STORE_PASSWORD: ${{ secrets.GROK_SIGNING_STORE_PASSWORD }}
+          GROK_SIGNING_KEY_ALIAS: ${{ secrets.GROK_SIGNING_KEY_ALIAS }}
+          GROK_SIGNING_KEY_PASSWORD: ${{ secrets.GROK_SIGNING_KEY_PASSWORD }}
+          EXPECTED_CERT_SHA256: ${{ secrets.GROK_SIGNING_CERT_SHA256 }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$KEYSTORE_B64" && -z "$GROK_SIGNING_STORE_PASSWORD" && -z "$GROK_SIGNING_KEY_ALIAS" && -z "$GROK_SIGNING_KEY_PASSWORD" && -z "$EXPECTED_CERT_SHA256" ]]; then
+            echo "Persistent signing not configured; debug signer can change between builds."
+          else
+            test -n "$KEYSTORE_B64" && test -n "$GROK_SIGNING_STORE_PASSWORD" && test -n "$GROK_SIGNING_KEY_ALIAS" && test -n "$GROK_SIGNING_KEY_PASSWORD" && test -n "$EXPECTED_CERT_SHA256"
+            umask 077
+            printf '%s' "$KEYSTORE_B64" | base64 --decode > "$RUNNER_TEMP/grok-signing.p12"
+            echo "GROK_SIGNING_STORE_PATH=$RUNNER_TEMP/grok-signing.p12" >> "$GITHUB_ENV"
+          fi
       - name: Run unit tests
+        env:
+          GROK_SIGNING_STORE_PASSWORD: ${{ secrets.GROK_SIGNING_STORE_PASSWORD }}
+          GROK_SIGNING_KEY_ALIAS: ${{ secrets.GROK_SIGNING_KEY_ALIAS }}
+          GROK_SIGNING_KEY_PASSWORD: ${{ secrets.GROK_SIGNING_KEY_PASSWORD }}
         run: gradle --no-daemon :app:testDebugUnitTest
       - name: Prepare verified offline model asset
         run: |
@@ -39,13 +60,38 @@ jobs:
           curl --fail --location --retry 3 --max-time 900 -o "$MODEL" 'https://huggingface.co/litert-community/Qwen3-0.6B-int4/resolve/6aa2daf8aba4aa456797fb8040b36a3948bcfda7/qwen3_0.6b_nothink_q4_block32_ekv1280.litertlm'
           echo "2df6821ec12702dafd33915e7a1a1adc7c4b053f3672fd9555dfaf3a114c4139  $MODEL" | sha256sum --check
           curl --fail --location --retry 3 --max-time 60 -o app/src/main/assets/models/LICENSE.txt 'https://www.apache.org/licenses/LICENSE-2.0.txt'
+          curl --fail --location --retry 3 --max-time 600 -o app/src/main/assets/models/vosk-model-small-cn-0.22.zip "https://alphacephei.com/vosk/models/vosk-model-small-cn-0.22.zip"
+          echo "3af8b0e7e0f835ae9d414ce5df580237a3cfb08d586c9fbbb0f7ff29ad5b14ba  app/src/main/assets/models/vosk-model-small-cn-0.22.zip" | sha256sum --check
           cp THIRD_PARTY_NOTICES.md app/src/main/assets/models/NOTICE.md
       - name: Build debug APK
+        env:
+          GROK_SIGNING_STORE_PASSWORD: ${{ secrets.GROK_SIGNING_STORE_PASSWORD }}
+          GROK_SIGNING_KEY_ALIAS: ${{ secrets.GROK_SIGNING_KEY_ALIAS }}
+          GROK_SIGNING_KEY_PASSWORD: ${{ secrets.GROK_SIGNING_KEY_PASSWORD }}
         run: gradle --no-daemon :app:assembleDebug
       - name: Verify packaged offline weights
         run: |
           unzip -l app/build/outputs/apk/debug/app-debug.apk | grep -F 'assets/models/qwen3_0.6b_nothink_q4_block32_ekv1280.litertlm'
           unzip -p app/build/outputs/apk/debug/app-debug.apk assets/models/qwen3_0.6b_nothink_q4_block32_ekv1280.litertlm | sha256sum | grep -F '2df6821ec12702dafd33915e7a1a1adc7c4b053f3672fd9555dfaf3a114c4139'
+          unzip -p app/build/outputs/apk/debug/app-debug.apk assets/models/vosk-model-small-cn-0.22.zip | sha256sum | grep -F '3af8b0e7e0f835ae9d414ce5df580237a3cfb08d586c9fbbb0f7ff29ad5b14ba'
+          unzip -l app/build/outputs/apk/debug/app-debug.apk | grep -F 'lib/arm64-v8a/libvosk.so'
+      - name: Verify APK signer
+        env:
+          EXPECTED_CERT_SHA256: ${{ secrets.GROK_SIGNING_CERT_SHA256 }}
+        run: |
+          set -euo pipefail
+          apksigner="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)"
+          test -x "$apksigner"
+          report="$("$apksigner" verify --print-certs app/build/outputs/apk/debug/app-debug.apk)"
+          printf '%s\n' "$report"
+          if [[ -n "$EXPECTED_CERT_SHA256" ]]; then
+            actual="$(printf '%s\n' "$report" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | tr -d ':' | tr '[:upper:]' '[:lower:]')"
+            expected="$(printf '%s' "$EXPECTED_CERT_SHA256" | tr -d ':' | tr '[:upper:]' '[:lower:]')"
+            test "$actual" = "$expected"
+          fi
+      - name: Remove temporary signing key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/grok-signing.p12"
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
