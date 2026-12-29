@@ -57,6 +57,7 @@ import com.suncli.groksocial.capture.ScreenOcrService
 import com.suncli.groksocial.capture.LiveSpeechService
 import com.suncli.groksocial.ai.LocalAiEngine
 import com.suncli.groksocial.ai.LocalModelRuntime
+import com.suncli.groksocial.ai.KnowledgeLibrary
 import com.suncli.groksocial.ai.DeepSeekSettings
 import com.suncli.groksocial.ai.RelationshipProfile
 import com.suncli.groksocial.overlay.OverlayService
@@ -283,7 +284,7 @@ private fun GrokSocialApp(requestScreenCapture: Boolean = false) {
                     }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                    listOf("profile" to "人设档案", "status" to "识别状态").forEach { item ->
+                    listOf("profile" to "人设档案", "knowledge" to "学习资料", "status" to "识别状态").forEach { item ->
                         OutlinedButton(onClick = { selectedSection = item.first }, modifier = Modifier.weight(1f)) { Text(item.second) }
                     }
                 }
@@ -342,6 +343,9 @@ private fun GrokSocialApp(requestScreenCapture: Boolean = false) {
                                 ) { Text("删除本地模型文件") }
                             }
                         }
+                    }
+                    "knowledge" -> {
+                        KnowledgeLibraryCard()
                     }
                     "profile" -> {
                         RelationshipProfileCard()
@@ -563,4 +567,79 @@ private fun isScreenReaderEnabled(context: android.content.Context): Boolean {
     ).orEmpty()
     val component = ComponentName(context, ScreenReaderService::class.java).flattenToString()
     return enabled.split(':').any { it.equals(component, ignoreCase = true) }
+}
+
+
+@Composable
+private fun KnowledgeLibraryCard() {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var title by remember { mutableStateOf("") }
+    var notes by remember { mutableStateOf("") }
+    var url by remember { mutableStateOf("") }
+    var status by remember { mutableStateOf("把你认可的情感导师文章、聊天案例总结或视频字幕放在这里。保存后只在本机检索，不会自动上传。") }
+    var items by remember { mutableStateOf(KnowledgeLibrary.items(context)) }
+
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("军师学习资料库", style = MaterialTheme.typography.titleLarge)
+            Text("这是你放置外部学习资料的位置：可以粘贴文章/课程笔记/视频字幕，也可以导入可直接读取的网页文字。资料经你主动保存后，才会进入本机模型的分析上下文。")
+            OutlinedTextField(
+                value = title, onValueChange = { title = it },
+                label = { Text("资料标题 / 策略主题") }, modifier = Modifier.fillMaxWidth()
+            )
+            OutlinedTextField(
+                value = notes, onValueChange = { notes = it },
+                label = { Text("粘贴学习内容、案例或视频字幕") },
+                minLines = 5, modifier = Modifier.fillMaxWidth()
+            )
+            Button(onClick = {
+                runCatching { KnowledgeLibrary.addText(context, title, notes) }
+                    .onSuccess { count ->
+                        items = KnowledgeLibrary.items(context)
+                        title = ""; notes = ""
+                        status = "已保存到本机知识库，共 $count 条资料。"
+                    }.onFailure { status = "保存失败：${it.message}" }
+            }, enabled = notes.isNotBlank(), modifier = Modifier.fillMaxWidth()) {
+                Text("保存文字资料到本机知识库")
+            }
+            OutlinedTextField(
+                value = url, onValueChange = { url = it },
+                label = { Text("网页 / 文章链接（http 或 https）") },
+                modifier = Modifier.fillMaxWidth()
+            )
+            OutlinedButton(
+                onClick = {
+                    val target = url.trim()
+                    scope.launch {
+                        status = "正在读取网页文字……"
+                        runCatching { KnowledgeLibrary.importWebPage(context, target) }
+                            .onSuccess {
+                                status = it
+                                items = KnowledgeLibrary.items(context)
+                                url = ""
+                            }.onFailure { error ->
+                                status = "网页导入失败：${error.message ?: "无法读取"}。可改为粘贴正文或字幕。"
+                            }
+                    }
+                },
+                enabled = url.startsWith("https://") || url.startsWith("http://"),
+                modifier = Modifier.fillMaxWidth()
+            ) { Text("读取网页文字并加入知识库") }
+            Text("视频平台链接通常无法直接读取视频本身。请把字幕/文字稿粘贴到上方；后续再接入专门的视频字幕与关键帧解析。")
+            Text(status, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("已保存资料（${items.size}/40）", style = MaterialTheme.typography.titleMedium)
+            items.takeLast(8).reversed().forEach { item ->
+                Text("• ${item.title}", style = MaterialTheme.typography.bodyMedium)
+                Text(item.source, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+            }
+            OutlinedButton(onClick = {
+                KnowledgeLibrary.removeAll(context)
+                items = emptyList()
+                status = "本机学习资料已清空。"
+            }, enabled = items.isNotEmpty(), modifier = Modifier.fillMaxWidth()) {
+                Text("清空本机学习资料")
+            }
+        }
+    }
 }
