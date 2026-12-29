@@ -17,6 +17,7 @@ import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
+import android.util.Log
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -220,6 +221,7 @@ class OverlayService : Service() {
             windowManager?.addView(root, lp)
             getSharedPreferences("local_screen_context", MODE_PRIVATE).edit().putString("overlay_state", "running").apply()
         } catch (error: Exception) {
+            Log.e("GrokSocial", "Unable to attach overlay window", error)
             panel = null
             getSharedPreferences("local_screen_context", MODE_PRIVATE).edit()
                 .putString("overlay_state", "error: ${error.javaClass.simpleName}: ${error.message}").apply()
@@ -366,6 +368,8 @@ class OverlayService : Service() {
         handler.removeCallbacks(refresh)
         panel?.let { view -> runCatching { windowManager?.removeView(view) } }
         panel = null; content = null; body = null; suggestions = null; screenRecognitionButton = null; params = null; windowManager = null
+        getSharedPreferences("local_screen_context", MODE_PRIVATE).edit()
+            .putString("overlay_state", "stopped").apply()
         stopForeground(STOP_FOREGROUND_REMOVE)
         super.onDestroy()
     }
