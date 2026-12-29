@@ -19,6 +19,7 @@ import android.os.HandlerThread
 import android.os.IBinder
 import android.util.DisplayMetrics
 import android.view.WindowManager
+import android.util.Log
 import androidx.core.app.NotificationCompat
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
@@ -160,7 +161,8 @@ class ScreenOcrService : Service() {
                         bitmap.recycle()
                         processing.set(false)
                     }
-            } catch (_: Exception) {
+            } catch (error: Exception) {
+                Log.e("GrokSocial", "Screen OCR frame processing failed", error)
                 runCatching { image.close() }
                 processing.set(false)
             }
