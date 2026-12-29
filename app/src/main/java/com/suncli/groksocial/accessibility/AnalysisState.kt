@@ -11,6 +11,7 @@ object AnalysisState {
     const val LOCAL_READY = "local_ready"
     const val CLOUD_PENDING = "cloud_pending"
     const val COMPLETE_LOCAL = "complete_local"
+    const val COMPLETE_LOCAL_FALLBACK = "complete_local_fallback"
     const val COMPLETE = "complete"
     const val FAILED = "failed"
 }
