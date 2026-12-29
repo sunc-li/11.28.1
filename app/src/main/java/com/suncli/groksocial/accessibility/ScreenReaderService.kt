@@ -59,7 +59,7 @@ class ScreenReaderService : AccessibilityService() {
     private val pollWindow = object : Runnable {
         override fun run() {
             if (destroyed) return
-            captureActiveWindow()
+            safeCaptureActiveWindow()
             mainHandler.postDelayed(this, 2_000L)
         }
     }
@@ -115,7 +115,21 @@ class ScreenReaderService : AccessibilityService() {
             sourcePackage.contains("inputmethod", true) ||
             sourcePackage.contains("keyboard", true) ||
             sourcePackage == "com.android.systemui") return
-        captureActiveWindow(sourcePackage)
+        safeCaptureActiveWindow(sourcePackage)
+    }
+
+    private fun safeCaptureActiveWindow(eventPackage: String = "") {
+        try {
+            captureActiveWindow(eventPackage)
+        } catch (error: Exception) {
+            Log.e("GrokSocial", "Accessibility capture failed", error)
+            getSharedPreferences("local_screen_context", MODE_PRIVATE).edit()
+                .putBoolean("compose_active", false)
+                .putLong("compose_active_at", 0L)
+                .putString("capture_state", "聊天读取遇到异常，已保护服务运行；请重新进入聊天页面")
+                .apply()
+            sendBroadcast(Intent(ACTION_SCREEN_TEXT_UPDATED).setPackage(packageName))
+        }
     }
 
     /** Polling is intentional: some chat apps update their tree without a useful event. */
