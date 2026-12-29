@@ -50,6 +50,12 @@
             android:name=".capture.ScreenOcrService"
             android:exported="false"
             android:foregroundServiceType="mediaProjection" />
+        <uses-native-library
+            android:name="libvndksupport.so"
+            android:required="false" />
+        <uses-native-library
+            android:name="libOpenCL.so"
+            android:required="false" />
         <service
             android:name=".overlay.OverlayService"
             android:exported="false"
