@@ -32,14 +32,15 @@ object ChatHistoryStore {
         }
     }.getOrDefault(emptyList())
 
-    fun load(context: Context, scope: Scope): List<HistoryMessage> = runCatching {
+    private fun readStrict(context: Context, scope: Scope): List<HistoryMessage> {
         val array = JSONArray(prefs(context).getString("messages_" + key(scope), "[]") ?: "[]")
-        (0 until array.length()).map {
+        return (0 until array.length()).map {
             val ob = array.getJSONObject(it)
             HistoryMessage(ob.getString("sender"), ob.getString("text"), ob.optString("visibleTime"),
                 ob.optLong("observedAt"), ob.optBoolean("gapBefore"))
         }
-    }.getOrDefault(emptyList())
+    }
+    fun load(context: Context, scope: Scope): List<HistoryMessage> = runCatching { readStrict(context, scope) }.getOrDefault(emptyList())
 
     @Synchronized fun record(context: Context, scope: Scope, frame: List<HistoryMessage>): Int {
         if (session != scope || frame.isEmpty()) return 0
@@ -49,7 +50,7 @@ object ChatHistoryStore {
         val signature = safe.map { it.copy(observedAt = 0L, gapBefore = false) }
         if (signature == lastFrame) return load(context,scope).size
         lastFrame = signature
-        val before = load(context,scope)
+        val before = try { readStrict(context,scope) } catch (_: Exception) { stop(); return 0 }
         if (before.size >= MAX) { stop(); return before.size }
         val merged = ChatHistoryCore.merge(before, safe, MAX)
         if (merged.messages != before) {

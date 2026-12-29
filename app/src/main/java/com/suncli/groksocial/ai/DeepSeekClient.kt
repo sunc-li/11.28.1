@@ -2,6 +2,7 @@ package com.suncli.groksocial.ai
 
 import android.content.Context
 import com.suncli.groksocial.accessibility.LatestMessageGate
+import com.suncli.groksocial.accessibility.ScreenCaptureGate
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
@@ -12,6 +13,7 @@ import kotlinx.coroutines.withContext
 /** Explicit opt-in DeepSeek client. Requests are made only when the user enabled DeepSeek. */
 object DeepSeekClient {
     suspend fun analyze(context: Context, text: String, mode: String = "reply"): String = withContext(Dispatchers.IO) {
+        if (!ScreenCaptureGate.allowsAnalysis()) return@withContext "实时读屏未获得主动授权或历史整理中；未调用云端。"
         if (mode == "reply" && !LatestMessageGate.canReply(text)) return@withContext LocalAiEngine.analyze(context, text)
         val prefs = context.getSharedPreferences("local_screen_context", Context.MODE_PRIVATE)
         // Hard safety gate: browsing, screen polling and idle timers must never spend API tokens.
@@ -39,7 +41,7 @@ object DeepSeekClient {
             return@withContext prefs.getString("latest_analysis", "").orEmpty()
                 .ifBlank { LocalAiEngine.analyze(context, text) }
         }
-        if (!prefs.getBoolean("compose_active", false)) {
+        if (!ScreenCaptureGate.allowsAnalysis() || !prefs.getBoolean("compose_active", false)) {
             return@withContext LocalAiEngine.analyze(context, text)
         }
         prefs.edit().putLong("deepseek_last_request_at", now)
@@ -88,6 +90,7 @@ object DeepSeekClient {
 
         val connection = (URL("https://api.deepseek.com/chat/completions").openConnection() as HttpURLConnection)
         try {
+            if (!ScreenCaptureGate.allowsAnalysis()) return@withContext "已暂停实时读屏，未发送云端请求。"
             connection.requestMethod = "POST"
             connection.connectTimeout = 8_000
             connection.readTimeout = 25_000

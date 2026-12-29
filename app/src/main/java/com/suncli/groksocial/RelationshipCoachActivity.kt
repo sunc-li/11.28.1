@@ -104,10 +104,8 @@ private fun RelationshipCoachScreen(fromOverlay: Boolean = false, initialContact
     }
 
     val startRecognition = {
-        if (SpeechRecognizer.isRecognitionAvailable(context)) {
-            val sr = recognizer ?: (if (Build.VERSION.SDK_INT >= 31 && SpeechRecognizer.isOnDeviceRecognitionAvailable(context))
-                SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
-                else SpeechRecognizer.createSpeechRecognizer(context)).also { recognizer = it }
+        if (Build.VERSION.SDK_INT >= 31 && SpeechRecognizer.isOnDeviceRecognitionAvailable(context)) {
+            val sr = recognizer ?: SpeechRecognizer.createOnDeviceSpeechRecognizer(context).also { recognizer = it }
             sr.setRecognitionListener(object : RecognitionListener {
                 override fun onReadyForSpeech(params: Bundle?) { listening = true; speechStatus = "正在聆听，你可以直接说话…" }
                 override fun onBeginningOfSpeech() { speechStatus = "听到了，继续说…" }
@@ -141,7 +139,7 @@ private fun RelationshipCoachScreen(fromOverlay: Boolean = false, initialContact
             }
             runCatching { sr.startListening(intent) }
                 .onFailure { listening = false; speechStatus = "无法启动语音识别：${it.message ?: "请检查系统语音服务"}" }
-        } else speechStatus = "此设备没有可用的系统语音识别服务"
+        } else speechStatus = "此设备暂无离线语音识别，请用文字输入；不会自动调用云端语音。 "
     }
 
     val latestStartRecognition by rememberUpdatedState(startRecognition)
@@ -152,9 +150,10 @@ private fun RelationshipCoachScreen(fromOverlay: Boolean = false, initialContact
 
     DisposableEffect(context) {
         val engine = TextToSpeech(context) { status ->
-            speechReady = status == TextToSpeech.SUCCESS
+            speechReady = false
             if (status == TextToSpeech.SUCCESS) {
-                tts?.language = Locale.SIMPLIFIED_CHINESE
+                val offline = tts?.voices?.firstOrNull { it.locale.language == Locale.CHINESE.language && !it.isNetworkConnectionRequired }
+                if (offline != null) speechReady = tts?.setVoice(offline) == TextToSpeech.SUCCESS
             }
         }
         tts = engine

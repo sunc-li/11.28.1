@@ -44,10 +44,15 @@ class LiveSpeechService : Service(), RecognitionListener {
         finalTranscript = getSharedPreferences("local_screen_context", MODE_PRIVATE)
             .getString("latest_audio_text", "").orEmpty()
         val onDevice = Build.VERSION.SDK_INT >= 31 && SpeechRecognizer.isOnDeviceRecognitionAvailable(this)
-        recognizer = if (onDevice) SpeechRecognizer.createOnDeviceSpeechRecognizer(this)
-            else SpeechRecognizer.createSpeechRecognizer(this)
+        if (!onDevice) {
+            active = false
+            updateState("此设备暂无本机离线语音识别；未启用云端语音，请使用文字。")
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        recognizer = SpeechRecognizer.createOnDeviceSpeechRecognizer(this)
         recognizer?.setRecognitionListener(this)
-        updateState(if (onDevice) "麦克风监听中：设备端离线语音识别" else "麦克风监听中：使用系统语音识别服务，音频可能由系统服务处理")
+        updateState("麦克风监听中：设备端离线语音识别")
         startListening()
         return START_NOT_STICKY
     }
@@ -60,6 +65,7 @@ class LiveSpeechService : Service(), RecognitionListener {
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
             putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, packageName)
+            putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
         }
         runCatching { recognizer?.startListening(intent) }
             .onFailure { scheduleRetry(1200L) }
