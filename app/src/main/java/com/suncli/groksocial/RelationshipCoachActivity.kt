@@ -26,6 +26,8 @@ import androidx.core.content.ContextCompat
 import com.suncli.groksocial.ai.RelationshipJournal
 import com.suncli.groksocial.ai.RelationshipProfile
 import com.suncli.groksocial.ai.LocalAiEngine
+import com.suncli.groksocial.ai.LocalVoiceTranscriber
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.launch
 import java.util.Locale
 
@@ -56,6 +58,7 @@ private fun RelationshipCoachScreen(fromOverlay: Boolean = false, initialContact
     var history by remember { mutableStateOf(RelationshipJournal.messages(context, activeContact)) }
     var journalSummary by remember { mutableStateOf(RelationshipJournal.summary(context, activeContact)) }
     var listening by remember { mutableStateOf(false) }
+    val bundledMic = remember { AtomicBoolean(false) }
     var voiceSession by remember { mutableStateOf(false) }
     var speechStatus by remember { mutableStateOf("语音对话已就绪") }
     var liveReply by remember { mutableStateOf("") }
@@ -103,43 +106,27 @@ private fun RelationshipCoachScreen(fromOverlay: Boolean = false, initialContact
         }
     }
 
-    val startRecognition = {
-        if (Build.VERSION.SDK_INT >= 31 && SpeechRecognizer.isOnDeviceRecognitionAvailable(context)) {
-            val sr = recognizer ?: SpeechRecognizer.createOnDeviceSpeechRecognizer(context).also { recognizer = it }
-            sr.setRecognitionListener(object : RecognitionListener {
-                override fun onReadyForSpeech(params: Bundle?) { listening = true; speechStatus = "正在聆听，你可以直接说话…" }
-                override fun onBeginningOfSpeech() { speechStatus = "听到了，继续说…" }
-                override fun onRmsChanged(rmsdB: Float) {}
-                override fun onBufferReceived(buffer: ByteArray?) {}
-                override fun onEndOfSpeech() { listening = false; speechStatus = "正在整理你的语音…" }
-                override fun onError(error: Int) {
-                    listening = false
-                    speechStatus = "语音识别中断（$error），请再点语音按钮"
+    val startRecognition: () -> Unit = start@{
+        if(!voiceSession || responding || !bundledMic.compareAndSet(false,true))return@start
+        tts?.stop()
+        listening=true
+        speechStatus="正在准备内置中文语音识别，识别到停顿后会回复…"
+        coroutineScope.launch {
+            try {
+                val spoken = LocalVoiceTranscriber.microphone(context,{bundledMic.get()}) { partial ->
+                    coroutineScope.launch { if(bundledMic.get()) {
+                        speechStatus=if(partial.isBlank())"正在聆听…"else"正在本机识别…"
+                        if(partial.isNotBlank())draft=partial
+                    } }
                 }
-                override fun onResults(results: Bundle?) {
-                    listening = false
-                    val spoken = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
-                    if (spoken.isNotBlank()) {
-                        draft = spoken
-                        respondToUser(spoken, speak = true)
-                    } else speechStatus = "没有识别到清晰语音，请再试一次"
-                }
-                override fun onPartialResults(partialResults: Bundle?) {
-                    val partial = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
-                    if (partial.isNotBlank()) draft = partial
-                }
-                override fun onEvent(eventType: Int, params: Bundle?) {}
-            })
-            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE, "zh-CN")
-                putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-                putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
-                putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
-            }
-            runCatching { sr.startListening(intent) }
-                .onFailure { listening = false; speechStatus = "无法启动语音识别：${it.message ?: "请检查系统语音服务"}" }
-        } else speechStatus = "此设备暂无离线语音识别，请用文字输入；不会自动调用云端语音。 "
+                bundledMic.set(false);listening=false
+                if(voiceSession && spoken.isNotBlank()) {
+                    draft="";respondToUser(spoken,speak=true)
+                }else speechStatus=if(voiceSession)"没有听清，点击继续聆听。"else"语音会话已结束"
+            }catch(cancelled:kotlinx.coroutines.CancellationException){throw cancelled}
+            catch(_:Throwable){speechStatus="内置语音识别暂不可用，请输入文字；没有上传录音。"}
+            finally{bundledMic.set(false);listening=false}
+        }
     }
 
     val latestStartRecognition by rememberUpdatedState(startRecognition)
@@ -178,6 +165,7 @@ private fun RelationshipCoachScreen(fromOverlay: Boolean = false, initialContact
             }
         })
         onDispose {
+            bundledMic.set(false)
             recognizer?.cancel()
             recognizer?.destroy()
             recognizer = null
@@ -260,6 +248,7 @@ private fun RelationshipCoachScreen(fromOverlay: Boolean = false, initialContact
                     Button(onClick = {
                         if (voiceSession) {
                             voiceSession = false
+                            bundledMic.set(false)
                             listening = false
                             recognizer?.stopListening()
                             recognizer?.cancel()
@@ -280,8 +269,10 @@ private fun RelationshipCoachScreen(fromOverlay: Boolean = false, initialContact
                         tts?.stop()
                         liveReply = ""
                         speechStatus = "已停止语音播报"
-                    }) { Text("停止播报") }
+                        if (voiceSession && !responding) startRecognition()
+                    }) { Text("打断播报") }
                 }
+                if (voiceSession && !listening && !responding) OutlinedButton(onClick = { startRecognition() }, modifier = Modifier.fillMaxWidth()) { Text("继续聆听（本机）") }
                 OutlinedTextField(draft, { draft = it }, label = { Text("也可以输入文字") },
                     modifier = Modifier.fillMaxWidth(), minLines = 2, maxLines = 4)
                 Button(onClick = {

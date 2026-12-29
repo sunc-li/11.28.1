@@ -28,6 +28,7 @@ import com.suncli.groksocial.accessibility.ChatBubbleClassifier
 import com.suncli.groksocial.accessibility.MessageAttribution
 import com.suncli.groksocial.accessibility.ScreenReaderService
 import com.suncli.groksocial.accessibility.ScreenCaptureGate
+import com.suncli.groksocial.accessibility.CaptureScope
 import com.suncli.groksocial.ai.ChatHistoryStore
 import com.suncli.groksocial.ai.ChatHistoryCore
 import com.suncli.groksocial.ai.HistoryMessage
@@ -74,8 +75,8 @@ class ScreenOcrService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent == null) { stopSelf(); return START_NOT_STICKY }
-        if (intent.action == ACTION_PLAYBACK_START) { startPlayback(); return START_NOT_STICKY }
-        if (intent.action == ACTION_PLAYBACK_STOP) { stopPlayback(); return START_NOT_STICKY }
+        if (intent.action == ACTION_PLAYBACK_START) { if (projection == null) stopSelf() else startPlayback(); return START_NOT_STICKY }
+        if (intent.action == ACTION_PLAYBACK_STOP) { if (projection == null) stopSelf() else stopPlayback(); return START_NOT_STICKY }
         startForegroundCompat()
         val code = intent.getIntExtra(EXTRA_RESULT_CODE, 0)
         @Suppress("DEPRECATION")
