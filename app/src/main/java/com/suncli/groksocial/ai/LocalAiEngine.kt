@@ -69,6 +69,7 @@ object LocalAiEngine {
         if (LocalModelRuntime.isReady) {
             val prompt = buildString {
                 appendLine(RelationshipProfile.buildPromptContext(context, detectedContact))
+                appendLine(KnowledgeLibrary.promptContext(context))
                 appendLine("[当前聊天窗口内容]")
                 appendLine(chatContext.takeLast(12000))
                 appendLine()
