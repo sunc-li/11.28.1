@@ -51,6 +51,22 @@ object LocalAiEngine {
         .trim().trim('，', '。', '！', '？', '?', '!', '…').take(36)
 
     suspend fun analyze(context: Context, chatContext: String): String {
+        // When a user-imported on-device LLM is ready, prefer its contextual
+        // reasoning. If it fails, continue into the deterministic offline analyzer.
+        if (LocalModelRuntime.isReady) {
+            val prompt = buildString {
+                appendLine(RelationshipProfile.buildPromptContext(context))
+                appendLine("[当前聊天窗口内容]")
+                appendLine(chatContext.takeLast(12000))
+                appendLine()
+                appendLine("请分析最近互动，输出：局势判断、对方情绪与意图（证据不足时说明未知）、")
+                appendLine("双方投入与关系阶段、下一步行动建议、首选回复、两个不同风格备选回复。")
+                appendLine("只把明确标记为对方的消息用于判断对方态度；不要自动发送消息。")
+                appendLine("将事实、推测和未知分开，使用简体中文，回复自然且尊重边界。")
+            }
+            val generated = runCatching { LocalModelRuntime.generate(prompt) }.getOrNull()
+            if (!generated.isNullOrBlank()) return generated
+        }
         val messages = parse(chatContext)
         val others = messages.filter { it.sender == "对方" }
         val mine = messages.filter { it.sender == "我" }
