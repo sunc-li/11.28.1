@@ -15,6 +15,6 @@ enum class ChatAppAdapter(
 
     companion object {
         fun resolve(packageName: String): ChatAppAdapter? =
-            entries.firstOrNull { packageName in it.packageNames }
+            values().firstOrNull { packageName in it.packageNames }
     }
 }
