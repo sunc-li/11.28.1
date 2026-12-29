@@ -55,7 +55,12 @@ object LocalAiEngine {
         val others = messages.filter { it.sender == "对方" }
         val mine = messages.filter { it.sender == "我" }
         val unknown = messages.filter { it.sender == "未知" }
-        val profile = RelationshipProfile.load(context)
+        val detectedContact = chatContext.lineSequence()
+            .firstOrNull { it.startsWith("[当前聊天对象] ") }
+            ?.removePrefix("[当前聊天对象] ")?.trim().orEmpty()
+        val profile = if (detectedContact.isNotBlank()) {
+            RelationshipProfile.loadForContact(context, detectedContact)
+        } else RelationshipProfile.load(context)
         val latest = others.lastOrNull()?.text.orEmpty()
 
         if (latest.isBlank()) {
