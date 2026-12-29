@@ -42,7 +42,11 @@ object LocalAiEngine {
         has(text, listOf("一起去", "约吗", "有空吗", "出来吗", "哪天见", "要不要去", "请你吃", "一起吃饭")) -> Intent.INVITATION
         has(text, listOf("你好看", "帅", "可爱", "喜欢你", "想你", "有魅力", "你真好", "好喜欢")) -> Intent.COMPLIMENT
         has(text, listOf("哈哈", "笑死", "逗你", "开玩笑", "真能贫", "嘴真甜", "😂", "🤣")) -> Intent.TEASING
-        text.endsWith("?") || text.endsWith("？") || has(text, listOf("吗", "怎么", "为什么", "哪儿", "哪里", "什么", "几点", "谁呀", "干嘛呢", "还是", "是否", "是不是")) -> Intent.QUESTION
+        text.endsWith("?") || text.endsWith("？") || has(text, listOf(
+            "吗", "怎么", "为什么", "哪儿", "哪里", "什么", "几点", "谁呀", "干嘛呢",
+            "还是", "是否", "是不是", "回不回", "去不去", "来不来", "要不要",
+            "能不能", "会不会", "有没有", "想不想", "在不在", "几号", "多少", "哪一个"
+        )) -> Intent.QUESTION
         text.length >= 12 && has(text, listOf("今天", "刚刚", "后来", "因为", "我觉得", "我以前", "我最近", "跟朋友", "工作上", "家里")) -> Intent.PERSONAL_SHARE
         text.length <= 3 || has(text, listOf("哦", "嗯", "好吧", "随便", "还行", "知道了")) -> Intent.DRY
         else -> Intent.NEUTRAL
@@ -256,12 +260,12 @@ object LocalAiEngine {
                 reason = "抓住对方自己提供的细节，让对方感觉你真的在听。"
             }
             kind == Intent.DRY -> {
-                assessment = "对方最近一句比较简短，可能只是忙、累或暂时没话题，不能直接断言没兴趣。"
-                rhythm = "降低提问压力，留一个轻松出口，不马上连发消息。"
-                best = "好，那你先忙你的。等有空再聊，不用赶着回我。"
-                playful = "收到，我先不占用你的脑容量了。"
-                direct = "感觉你现在可能不太方便聊，我们晚点再说。"
-                reason = "给空间并观察后续是否主动回流，不把短回复直接当拒绝。"
+                assessment = "对方最新一句比较简短；单凭“嗯、哦、好”等短句，无法判断对方忙碌、冷淡或想结束聊天。"
+                rhythm = "不要自动把对话推向结束，也不要为了填满空白而硬发消息；结合前文判断这条短回复是否需要回应。"
+                best = "这条短回复不一定需要单独接话。可以先停一下，等对方补充；如果你确实还有想说的内容，再围绕刚才的话题自然补充真实细节。"
+                playful = ""
+                direct = ""
+                reason = "移除固定的“你先忙/不占用时间”结束话术，避免把短消息误判成拒绝或不方便。"
             }
             else -> {
                 val subject = topic(latest)
