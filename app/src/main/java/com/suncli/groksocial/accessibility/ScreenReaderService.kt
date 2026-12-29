@@ -321,7 +321,7 @@ class ScreenReaderService : AccessibilityService() {
                 .lineSequence()
                 .filter { it.isNotBlank() && !isAssistantOverlayText(it) }
                 .joinToString("\n")
-            val mergedSnapshot = mergeOcrTranscript(snapshot, ocrSupplement)
+            val mergedSnapshot = TranscriptMerger.merge(snapshot, ocrSupplement)
             val combinedContext = listOf(
                 "[当前聊天窗口文字，按本地消息归属规则标注说话人]",
                 mergedSnapshot
@@ -391,61 +391,6 @@ class ScreenReaderService : AccessibilityService() {
     private fun normalizeChatText(value: String): String =
         value.replace(Regex("[\\r\\n\\t ]+"), " ").trim()
 
-    /**
-     * Merge accessibility and OCR transcripts without giving OCR an artificial
-     * "newest message" priority. Both sources are top-to-bottom screen sequences.
-     * A shortest-common-supersequence merge preserves each source's order and
-     * deduplicates shared bubbles. If there is no overlap, accessibility remains
-     * authoritative because the two unanchored sequences cannot be safely ordered.
-     */
-    private fun mergeOcrTranscript(accessibility: String, ocr: String): String {
-        val speakerPrefixes = listOf("对方：", "对方:", "我：", "我:", "未知：", "未知:")
-        fun isMessage(line: String) = speakerPrefixes.any { line.trim().startsWith(it) }
-        fun key(line: String) = line.trim()
-            .replace(Regex("[\\s，。！？、,.!?：:]+"), "")
-            .lowercase()
-
-        val baseLines = accessibility.lines()
-        val firstMessage = baseLines.indexOfFirst { isMessage(it) }
-        if (firstMessage < 0) return accessibility
-        val header = baseLines.take(firstMessage).filter { it.isNotBlank() }
-        val base = baseLines.drop(firstMessage).filter { isMessage(it) }
-        val supplement = ocr.lines().filter { isMessage(it) }
-        if (base.isEmpty() || supplement.isEmpty()) return accessibility
-
-        val baseKeys = base.map(::key)
-        val supplementKeys = supplement.map(::key)
-        if (baseKeys.none { it in supplementKeys }) return accessibility
-
-        val lcs = Array(base.size + 1) { IntArray(supplement.size + 1) }
-        for (i in base.indices.reversed()) {
-            for (j in supplement.indices.reversed()) {
-                lcs[i][j] = if (baseKeys[i] == supplementKeys[j]) {
-                    1 + lcs[i + 1][j + 1]
-                } else {
-                    maxOf(lcs[i + 1][j], lcs[i][j + 1])
-                }
-            }
-        }
-
-        val merged = mutableListOf<String>()
-        var i = 0
-        var j = 0
-        while (i < base.size && j < supplement.size) {
-            when {
-                baseKeys[i] == supplementKeys[j] -> {
-                    merged.add(base[i])
-                    i++
-                    j++
-                }
-                lcs[i + 1][j] >= lcs[i][j + 1] -> merged.add(base[i++])
-                else -> merged.add(supplement[j++])
-            }
-        }
-        while (i < base.size) merged.add(base[i++])
-        while (j < supplement.size) merged.add(supplement[j++])
-        return (header + merged).joinToString("\n")
-    }
 
     private fun collectChatLines(root: AccessibilityNodeInfo, prefs: android.content.SharedPreferences): Pair<List<ChatLine>, String> {
         val found = mutableListOf<ChatLine>()
