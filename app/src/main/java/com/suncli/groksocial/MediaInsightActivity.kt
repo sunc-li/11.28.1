@@ -53,6 +53,7 @@ private fun MediaInsightScreen(initial:Uri?,onBack:()->Unit){
     var progress by remember{mutableStateOf("")}
     var lesson by remember{mutableStateOf("")}
     var lessonTitle by remember{mutableStateOf("沟通学习笔记")}
+    var cloudConfirm by remember{mutableStateOf(false)}
     val picker=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){uri->
         if(uri!=null && uri.scheme=="content"){
             selected=uri;evidence=null;transcript="";answer="";lesson="";status="已选择，点击开始本机分析。"
@@ -120,6 +121,20 @@ private fun MediaInsightScreen(initial:Uri?,onBack:()->Unit){
             finally{working=false}
         }
     }
+    fun cloudImage(){
+        val uri=selected ?:return
+        if(working)return
+        working=true
+        status="正在发送此次确认的单张图片到DeepSeek…（可能计费）"
+        job=scope.launch {
+            try{
+                answer=CloudImageInsight.analyze(context,uri,question,true)
+                status="本次云端视觉增强已返回；仅作建议，请核对。"
+            }catch(cancelled:CancellationException){throw cancelled}
+            catch(error:Throwable){status=error.message ?: "本次云端图像请求失败；保留本机结果。"}
+            finally{working=false}
+        }
+    }
     MaterialTheme(colorScheme=darkColorScheme()){
         Scaffold{padding->
             Column(Modifier.fillMaxSize().padding(padding).padding(16.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)){
@@ -141,6 +156,9 @@ private fun MediaInsightScreen(initial:Uri?,onBack:()->Unit){
                     OutlinedTextField(value=transcript,onValueChange={transcript=it.take(6000)},label={Text("识别到的文字（可校对）")},minLines=3,modifier=Modifier.fillMaxWidth())
                     OutlinedTextField(value=question,onValueChange={question=it.take(300)},label={Text("想问军师什么")},modifier=Modifier.fillMaxWidth())
                     Button(onClick={ask()},enabled=!working,modifier=Modifier.fillMaxWidth()){Text("军师基于这些内容给出建议")}
+                    if(selected?.let{context.contentResolver.getType(it)?.startsWith("image/")}==true){
+                        OutlinedButton(onClick={cloudConfirm=true},enabled=!working,modifier=Modifier.fillMaxWidth()){Text("可选：DeepSeek视觉增强（此次单独确认）")}
+                    }
                     OutlinedButton(onClick={extractLesson()},enabled=!working&&transcript.isNotBlank(),modifier=Modifier.fillMaxWidth()){Text("提炼沟通学习要点")}
                     OutlinedTextField(value=lessonTitle,onValueChange={lessonTitle=it.take(80)},label={Text("学习笔记标题")},modifier=Modifier.fillMaxWidth())
                     OutlinedTextField(value=lesson,onValueChange={lesson=it.take(3000)},label={Text("仅保存你确认的学习要点（不要存私人聊天）")},modifier=Modifier.fillMaxWidth(),minLines=2)
@@ -160,5 +178,6 @@ private fun MediaInsightScreen(initial:Uri?,onBack:()->Unit){
                 Text("媒体文件不会自动归档、不会自动上传，语音转写不自动判断发送者或作为实际新消息。请本人核对后再使用。",color=MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
+        if(cloudConfirm) AlertDialog(onDismissRequest={cloudConfirm=false},title={Text("发送这张图片到DeepSeek？")},text={Text("只会发送你本次选中的图片（缩放压缩，不带EXIF）和你输入的问题，可能计费；不会发送聊天历史、个人记忆或自动读屏内容。确保你有权分享此图片。")},confirmButton={TextButton(onClick={cloudConfirm=false;cloudImage()}){Text("仅此次同意")}},dismissButton={TextButton(onClick={cloudConfirm=false}){Text("继续本机模式")}})
     }
 }

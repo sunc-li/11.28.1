@@ -105,11 +105,13 @@ object DeepSeekClient {
                 .put("messages", JSONArray()
                     .put(JSONObject().put("role", "system").put("content", systemPrompt))
                     .put(JSONObject().put("role", "user").put("content",
-                        RelationshipProfile.buildPromptContext(context, text.lineSequence()
+                        RelationshipProfile.loadForContact(context, text.lineSequence()
                             .firstOrNull { it.startsWith("[当前聊天对象] ") }
-                            ?.removePrefix("[当前聊天对象] ")?.trim().orEmpty()) +
+                            ?.removePrefix("[当前聊天对象] ")?.trim().orEmpty()).let { p -> "用户选择的表达风格：${p.personaStyle.take(100)}；本人确认的关系阶段：${p.relationStage.take(40)}" } +
                             "\n[消息归属约定：只信任本地标注的发送者及置信度；未知不可猜测。以下是当前可见对话]\n" +
                             text.takeLast(9000))))
+            if (!ScreenCaptureGate.allowsAnalysis() || !prefs.getBoolean("compose_active",false) || !prefs.getBoolean("deepseek_enabled",false)) return@withContext "已关闭云端或暂停识别，未发送请求。"
+            DeepSeekUsage.attempt(context)
             connection.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
             val code = connection.responseCode
             val stream = if (code in 200..299) connection.inputStream else connection.errorStream
@@ -131,7 +133,9 @@ object DeepSeekClient {
                 }
                 "DeepSeek 请求失败（HTTP $code）\n原因：$message\n错误类型：${type.ifBlank { "未提供" }}\n错误码：${errorCode.ifBlank { "未提供" }}\n处理建议：$diagnosis\n请求编号：${requestId ?: "服务端未提供"}"
             } else {
-                JSONObject(response).optJSONArray("choices")?.optJSONObject(0)
+                val json = JSONObject(response)
+                DeepSeekUsage.success(context,json.optJSONObject("usage"))
+                json.optJSONArray("choices")?.optJSONObject(0)
                     ?.optJSONObject("message")?.optString("content")
                     ?.takeIf { it.isNotBlank() }?.let { CoachReplyContract.normalize(it) }
                     ?.takeIf { it.isNotBlank() } ?: "DeepSeek 返回了空结果，请稍后重试。"

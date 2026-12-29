@@ -42,7 +42,7 @@ object LocalVisualInsight {
         return Bitmap.createScaledBitmap(bitmap,(bitmap.width*scale).roundToInt().coerceAtLeast(1),
             (bitmap.height*scale).roundToInt().coerceAtLeast(1),true).also { if (it !== bitmap) bitmap.recycle() }
     }
-    private fun decode(context: Context, uri: Uri): Bitmap {
+    fun decodeSelectedImage(context: Context, uri: Uri): Bitmap {
         if (Build.VERSION.SDK_INT >= 28) {
             return android.graphics.ImageDecoder.decodeBitmap(android.graphics.ImageDecoder.createSource(context.contentResolver, uri)) { decoder, info, _ ->
                 decoder.allocator = android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE
@@ -79,7 +79,7 @@ object LocalVisualInsight {
     }
     suspend fun image(context: Context,uri: Uri): MediaEvidence = withContext(Dispatchers.IO) {
         require(uri.scheme=="content") { "仅处理本机文件选择器授权的文件" }
-        inspectBitmap(decode(context,uri))
+        inspectBitmap(decodeSelectedImage(context,uri))
     }
     suspend fun video(context: Context,uri: Uri): MediaEvidence = withContext(Dispatchers.IO) {
         require(uri.scheme=="content") { "仅处理本机文件选择器授权的视频" }

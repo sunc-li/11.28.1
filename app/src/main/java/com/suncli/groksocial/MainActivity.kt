@@ -61,6 +61,7 @@ import com.suncli.groksocial.ai.LocalModelRuntime
 import com.suncli.groksocial.ai.BundledModelInstaller
 import com.suncli.groksocial.ai.KnowledgeLibrary
 import com.suncli.groksocial.ai.DeepSeekSettings
+import com.suncli.groksocial.ai.DeepSeekUsage
 import com.suncli.groksocial.ai.RelationshipProfile
 import com.suncli.groksocial.ai.RelationshipRoadmap
 import com.suncli.groksocial.overlay.OverlayService
@@ -105,6 +106,7 @@ private fun GrokSocialApp(requestScreenCapture: Boolean = false) {
     var overlayState by remember { mutableStateOf("尚未启动") }
     var deepSeekKeyInput by remember { mutableStateOf("") }
     var hasDeepSeekKey by remember { mutableStateOf(DeepSeekSettings.hasKey(context)) }
+    var usageSnapshot by remember { mutableStateOf(DeepSeekUsage.snapshot(context)) }
     var cloudEnabled by remember { mutableStateOf(context.getSharedPreferences("local_screen_context", 0).getBoolean("deepseek_enabled", false)) }
     var selectedSection by remember { mutableStateOf("home") }
     val runtimeSnapshot by LocalModelRuntime.state.collectAsState()
@@ -225,6 +227,7 @@ private fun GrokSocialApp(requestScreenCapture: Boolean = false) {
     }
 
     fun refreshLocalData() {
+        usageSnapshot = DeepSeekUsage.snapshot(context)
         val prefs = context.getSharedPreferences("local_screen_context", 0)
         analysis = prefs.getString("latest_analysis", "").orEmpty()
         screenText = prefs.getString("latest_text", "").orEmpty()
@@ -411,6 +414,8 @@ private fun GrokSocialApp(requestScreenCapture: Boolean = false) {
                         Card(Modifier.fillMaxWidth()) {
                             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Text("DeepSeek 云端模型", style = MaterialTheme.typography.titleLarge)
+                                Text("本机记录：已发起 ${usageSnapshot.attempts} 次 · 成功 ${usageSnapshot.successful} 次；API返回输入 ${usageSnapshot.inputTokens} / 输出 ${usageSnapshot.outputTokens} tokens · ${usageSnapshot.missingUsage} 次未返回用量。具体费用以DeepSeek账单为准。")
+                                Text("选图后可单独确认云端视觉增强；默认不发送图片，不自动重试或上传历史记忆。")
                                 Text("云端开关开启后，也只有输入框聚焦且键盘显示时才允许发送聊天上下文。屏幕轮询、OCR轮询、闲置等待和切换页面不会触发云端请求。相同上下文会去重，并有至少 8 秒请求间隔。")
                                 OutlinedTextField(
                                     value = deepSeekKeyInput, onValueChange = { deepSeekKeyInput = it },
