@@ -248,7 +248,7 @@ class ScreenReaderService : AccessibilityService() {
             prefs.edit()
                 .putString("latest_text", snapshot)
                 .putString("source_package", sourcePackage)
-                .putString("capture_state", "已读取聊天文字 · 每2秒刷新")
+                .putString("capture_state", "已读取聊天文字 · 每2秒采集，稳定后分析")
                 .putLong("captured_at", System.currentTimeMillis())
                 .putString("suggestion_mode", "reply")
                 .putString("idle_openers", "").apply()
@@ -298,7 +298,9 @@ class ScreenReaderService : AccessibilityService() {
             .putLong("analysis_started_at", System.currentTimeMillis())
             .apply()
         analysisJob = serviceScope.launch {
-            delay(350L)
+            // Coalesce accessibility-event bursts. Capture may poll every 2 seconds,
+            // but model inference should wait for a stable snapshot.
+            delay(900L)
             if (generation != analysisGeneration) return@launch
             // Local reasoning is allowed whenever chat text is available.
             // compose_active is checked only before the optional paid cloud enhancement.
@@ -424,9 +426,32 @@ class ScreenReaderService : AccessibilityService() {
         }
         visit(root, 0)
 
+        // Accessibility trees often expose the same bubble text through nested
+        // parent/child nodes. Merge same-text nodes that occupy the same visual row,
+        // while preserving repeated messages on different rows.
         val unique = found
-            .distinctBy { "${it.text.lowercase()}@${it.left / 24}:${it.top / 18}" }
             .sortedWith(compareBy<ChatLine> { it.top }.thenBy { it.left })
+            .fold(mutableListOf<ChatLine>()) { acc, line ->
+                val centerX = (line.left + line.right) / 2
+                val duplicateIndex = acc.indexOfLast { previous ->
+                    previous.text.equals(line.text, ignoreCase = true) &&
+                        kotlin.math.abs(previous.top - line.top) <= 36 &&
+                        kotlin.math.abs((previous.left + previous.right) / 2 - centerX) <= 120
+                }
+                if (duplicateIndex < 0) {
+                    acc.add(line)
+                } else {
+                    val previous = acc[duplicateIndex]
+                    val preferred = if (line.attribution.confidence > previous.attribution.confidence) line else previous
+                    acc[duplicateIndex] = preferred.copy(
+                        left = minOf(previous.left, line.left),
+                        top = minOf(previous.top, line.top),
+                        right = maxOf(previous.right, line.right),
+                        bottom = maxOf(previous.bottom, line.bottom)
+                    )
+                }
+                acc
+            }
             .takeLast(60)
         val corrected = unique.map { line ->
             val correction = prefs.getString("sender_override_${normalizeChatText(line.text).hashCode()}", "").orEmpty()
