@@ -3,6 +3,8 @@ package com.suncli.groksocial
 import android.Manifest
 import android.content.ComponentName
 import android.content.Intent
+import android.provider.OpenableColumns
+import java.io.File
 import android.os.Bundle
 import android.os.Build
 import android.provider.Settings
@@ -34,6 +36,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Slider
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -49,10 +52,13 @@ import com.suncli.groksocial.accessibility.ScreenReaderService
 import com.suncli.groksocial.capture.ScreenOcrService
 import com.suncli.groksocial.capture.LiveSpeechService
 import com.suncli.groksocial.ai.LocalAiEngine
+import com.suncli.groksocial.ai.LocalModelRuntime
 import com.suncli.groksocial.ai.DeepSeekSettings
 import com.suncli.groksocial.ai.RelationshipProfile
 import com.suncli.groksocial.overlay.OverlayService
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.delay
 
 class MainActivity : ComponentActivity() {
@@ -93,6 +99,45 @@ private fun GrokSocialApp(requestScreenCapture: Boolean = false) {
     var hasDeepSeekKey by remember { mutableStateOf(DeepSeekSettings.hasKey(context)) }
     var cloudEnabled by remember { mutableStateOf(context.getSharedPreferences("local_screen_context", 0).getBoolean("deepseek_enabled", false)) }
     var selectedSection by remember { mutableStateOf("home") }
+    val runtimeSnapshot by LocalModelRuntime.state.collectAsState()
+    var modelImportStatus by remember { mutableStateOf("模型文件需由你自行下载并选择导入；不会自动下载或上传") }
+    val scope = rememberCoroutineScope()
+    val modelPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            scope.launch {
+                modelImportStatus = "正在检查模型文件…"
+                try {
+                    val displayName = withContext(Dispatchers.IO) {
+                        context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+                            ?.use { cursor ->
+                                if (cursor.moveToFirst()) cursor.getString(0) else null
+                            } ?: uri.lastPathSegment.orEmpty()
+                    }
+                    require(displayName.endsWith(".litertlm", ignoreCase = true)) {
+                        "请选择 .litertlm 格式的模型文件"
+                    }
+                    val destination = File(context.filesDir, "models/user-model.litertlm")
+                    modelImportStatus = "正在复制模型到应用私有目录；大模型文件较大，请保持应用运行…"
+                    withContext(Dispatchers.IO) {
+                        destination.parentFile?.mkdirs()
+                        val input = requireNotNull(context.contentResolver.openInputStream(uri)) {
+                            "无法读取所选文件"
+                        }
+                        input.use { source ->
+                            destination.outputStream().buffered().use { target ->
+                                source.copyTo(target, 1024 * 1024)
+                            }
+                        }
+                        require(destination.isFile && destination.length() > 0L) { "模型文件复制后为空" }
+                    }
+                    LocalModelRuntime.load(context, destination, useGpu = false)
+                    modelImportStatus = LocalModelRuntime.state.value.message
+                } catch (error: Exception) {
+                    modelImportStatus = "模型导入失败：${error.message ?: "未知错误"}"
+                }
+            }
+        }
+    }
 
     val projectionManager = remember {
         context.getSystemService(android.content.Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
@@ -186,9 +231,29 @@ private fun GrokSocialApp(requestScreenCapture: Boolean = false) {
                             }
                         }
                         Card(Modifier.fillMaxWidth()) {
-                            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Text("本机离线军师", style = MaterialTheme.typography.titleMedium)
-                                Text("本机规则分析已就绪；不需要 API Key，也不会产生云端费用。")
+                                Text("本机规则分析始终可用，不需要 API Key，也不会产生云端费用。导入本地模型后，聊天分析会优先调用设备上的 LiteRT-LM；模型文件不会进入 APK，也不会上传云端。")
+                                Text("大模型文件需要额外占用设备存储空间；导入时会复制到应用私有目录。建议预留足够空间。")
+                                Text("模型状态：${runtimeSnapshot.message}")
+                                Text("运行后端：${runtimeSnapshot.backend}")
+                                Text(modelImportStatus, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Button(
+                                    onClick = { modelPicker.launch(arrayOf("*/*")) },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) { Text("选择并导入 .litertlm 模型") }
+                                OutlinedButton(
+                                    onClick = {
+                                        scope.launch {
+                                            modelImportStatus = "正在卸载本地模型…"
+                                            runCatching { LocalModelRuntime.unload() }
+                                                .onSuccess { modelImportStatus = LocalModelRuntime.state.value.message }
+                                                .onFailure { modelImportStatus = "卸载失败：${it.message}" }
+                                        }
+                                    },
+                                    enabled = runtimeSnapshot.status == LocalModelRuntime.Status.READY,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) { Text("卸载本地大模型") }
                             }
                         }
                     }
