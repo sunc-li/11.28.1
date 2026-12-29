@@ -24,25 +24,31 @@
 
 ## 3. 模型候选
 
-### A. Qwen3-4B mixed INT4（质量优先候选）
+遵循 LiteRT-LM 官方 Android 接入流程：用户没有指定具体模型文件时，首轮只从官方集成指南推荐的两个起始模型中选择；本项目质量优先，因此先以 Gemma 4 E2B-it 作为目标候选，Qwen3-0.6B 作为低资源对照。模型文件由用户选择并下载，开发流程不代替用户下载数 GB 权重。
 
-- LiteRT-LM 格式，模型文件约 2.17 GiB，标注上下文 4096。
-- 社区实测在 Galaxy S26 / Snapdragon 8 Elite Gen 5 / LiteRT-LM 0.19.0 GPU OpenCL 上，解码约 19.5 token/s。
-- 其他机型的峰值内存和速度差异较大；不能把旗舰机结果外推到普通中端机。
-- 8GB 手机不默认保证可运行；需先做峰值内存、温升、连续对话和后台切换测试。
+### A. Gemma 4 E2B-it（质量优先首选候选）
 
-### B. Qwen3-1.7B INT8 / INT4（低内存基线）
+- 官方 LiteRT-LM 模型仓库：`litert-community/gemma-4-E2B-it-litert-lm`。
+- 推荐文件：`gemma-4-E2B-it.litertlm`，约 2.58 GB。
+- 模型卡说明：文本解码器权重约 0.79 GB，嵌入参数约 1.12 GB，嵌入采用内存映射；视觉和音频权重按需加载。
+- 官方公开 Android 设备数据包含 Galaxy S26 Ultra：CPU 解码约 46.9 token/s、峰值 CPU 内存约 1.7 GB；GPU 解码约 52.1 token/s、内存约 676 MB。以上为模型卡特定设备、特定测试条件结果，不能外推到所有手机。
+- 模型文件较大，首次下载需要稳定网络和约 3 GB 以上可用存储空间；加载前必须确认设备内存余量。
 
-- INT8 文件约 1.67 GiB；INT4 文件约 932 MiB；标注上下文 4096。
-- 社区公开的 Pixel 8a GPU 测试中，INT8 解码约 14.8 token/s，INT4 约 19.5 token/s；对应测试条件和量化方式不同。
-- 社区随机抽取的 100 道 MMLU 样本中，INT8 得分 72，INT4 得分 64；样本规模有限，不能当作完整模型质量排名。
-- 作为普通手机上的对照基线，INT8 优先于 INT4；最终仍需用本项目中文社交场景测试集验证。
+### B. Qwen3-0.6B（低资源对照候选）
+
+- 官方 LiteRT-LM Android 指南列为另一个起始模型。
+- 模型文件约 0.6 GB，适合低资源对照测试；质量优先策略下不作为首选。
+- 仍需使用本项目中文聊天测试集验证关系理解、长上下文和自然回复能力。
+
+### 其他模型
+
+Qwen3-1.7B、Qwen3-4B 等模型有社区转换版本和公开设备数据，但不作为本轮默认下载目标。只有在后续基准测试显示 Gemma 4 E2B-it 不满足本项目需求，并完成模型文件兼容性核对后，才考虑切换或增加候选。
 
 ## 4. 初步技术决策
 
 1. 首选运行时：LiteRT-LM Kotlin API。
 2. 先做独立 benchmark 分支/模块，不直接替换 LocalAiEngine，也不在本次把大模型依赖塞入主 APK。
-3. 质量候选：Qwen3-4B mixed INT4；内存基线：Qwen3-1.7B INT8。两者先在实际设备对比，未完成对比前不锁定最终模型。
+3. 质量候选：Gemma 4 E2B-it；低资源对照：Qwen3-0.6B。先在实际设备对比，未完成对比前不宣称模型适配。
 4. 模型文件由用户明确选择下载；展示文件大小、所需存储、模型来源、网络流量提示和删除入口。
 5. 模型初始化、生成、取消和关闭统一由单线程执行器管理；初始化放后台线程，不能阻塞主线程。
 6. 任何模型加载失败、内存不足或 GPU 不兼容时，必须保留可用的本地备用分析，不得卡死或要求强制连接 DeepSeek。
@@ -72,7 +78,7 @@
 
 - LiteRT / LiteRT-LM 官方概览：https://developers.google.com/edge/litert
 - LiteRT-LM Android Kotlin 集成示例：https://github.com/google-ai-edge/litert-samples/tree/main/skills/android/litert-lm
-- LiteRT-LM Qwen3-1.7B 模型卡与设备实测：https://huggingface.co/litert-community/Qwen3-1.7B
-- LiteRT-LM Qwen3-4B 模型卡与设备实测：https://huggingface.co/litert-community/Qwen3-4B
+- LiteRT-LM Gemma 4 E2B-it 模型卡与设备实测：https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm
+- LiteRT-LM Qwen3-0.6B 起始模型：https://huggingface.co/litert-community/Qwen3-0.6B
 - MLC-LLM Android 构建要求：https://llm.mlc.ai/docs/deploy/android
 - llama.cpp Android 构建说明：https://github.com/ggml-org/llama.cpp/blob/master/docs/build.md
