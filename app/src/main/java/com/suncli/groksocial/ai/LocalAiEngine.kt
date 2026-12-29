@@ -51,11 +51,15 @@ object LocalAiEngine {
         .trim().trim('，', '。', '！', '？', '?', '!', '…').take(36)
 
     suspend fun analyze(context: Context, chatContext: String): String {
+        val detectedContact = chatContext.lineSequence()
+            .firstOrNull { it.startsWith("[当前聊天对象] ") }
+            ?.removePrefix("[当前聊天对象] ")?.trim().orEmpty()
+
         // When a user-imported on-device LLM is ready, prefer its contextual
         // reasoning. If it fails, continue into the deterministic offline analyzer.
         if (LocalModelRuntime.isReady) {
             val prompt = buildString {
-                appendLine(RelationshipProfile.buildPromptContext(context))
+                appendLine(RelationshipProfile.buildPromptContext(context, detectedContact))
                 appendLine("[当前聊天窗口内容]")
                 appendLine(chatContext.takeLast(12000))
                 appendLine()
@@ -71,9 +75,6 @@ object LocalAiEngine {
         val others = messages.filter { it.sender == "对方" }
         val mine = messages.filter { it.sender == "我" }
         val unknown = messages.filter { it.sender == "未知" }
-        val detectedContact = chatContext.lineSequence()
-            .firstOrNull { it.startsWith("[当前聊天对象] ") }
-            ?.removePrefix("[当前聊天对象] ")?.trim().orEmpty()
         val profile = if (detectedContact.isNotBlank()) {
             RelationshipProfile.loadForContact(context, detectedContact)
         } else RelationshipProfile.load(context)
