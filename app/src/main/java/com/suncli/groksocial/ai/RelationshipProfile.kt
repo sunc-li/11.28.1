@@ -25,6 +25,13 @@ object RelationshipProfile {
     fun load(context: Context): Snapshot {
         val p = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val name = p.getString("selected_contact", "") ?: ""
+        return loadForContact(context, name)
+    }
+
+    /** Loads a contact-specific profile without changing the user's selected profile. */
+    fun loadForContact(context: Context, contactName: String): Snapshot {
+        val p = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val name = contactName.trim().take(80)
         val key = contactKey(name)
         return Snapshot(
             p.getString("persona_name", "真诚自然") ?: "真诚自然",
@@ -74,11 +81,11 @@ object RelationshipProfile {
     }
 
 
-    fun recordInteractionEvidence(context: Context, chatText: String) {
+    fun recordInteractionEvidence(context: Context, chatText: String, contactName: String = load(context).contactName) {
         val normalized = chatText.trim().takeLast(5000)
         if (normalized.isBlank()) return
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        val evidenceKey = contactKey(load(context).contactName) + "evidence_"
+        val evidenceKey = contactKey(contactName) + "evidence_"
         val fingerprint = normalized.hashCode().toString()
         if (prefs.getString(evidenceKey + "fingerprint", "") == fingerprint) return
         val boundary = listOf("不要联系", "别联系", "不想聊", "不舒服", "拒绝", "停止", "别这样").any { it in normalized }
