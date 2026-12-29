@@ -55,6 +55,13 @@ object LocalAiEngine {
         val detectedContact = chatContext.lineSequence()
             .firstOrNull { it.startsWith("[当前聊天对象] ") }
             ?.removePrefix("[当前聊天对象] ")?.trim().orEmpty()
+        val sourcePackage = chatContext.lineSequence()
+            .firstOrNull { it.startsWith("[聊天应用包名] ") }
+            ?.removePrefix("[聊天应用包名] ")?.trim().orEmpty()
+        val conversationKey = when {
+            detectedContact.isNotBlank() -> "$sourcePackage:$detectedContact"
+            else -> "unknown-$sourcePackage-${System.nanoTime()}"
+        }
 
         // When a user-imported on-device LLM is ready, prefer its contextual
         // reasoning. If it fails, continue into the deterministic offline analyzer.
@@ -84,7 +91,7 @@ object LocalAiEngine {
                 appendLine("保持简洁，总体建议控制在约1000个汉字内。")
             }
             try {
-                val generated = LocalModelRuntime.generate(prompt, detectedContact.ifBlank { "unknown-${System.nanoTime()}" })
+                val generated = LocalModelRuntime.generate(prompt, conversationKey)
                 if (generated.isNotBlank()) return generated
                 modelFallbackReason = "模型返回空内容"
             } catch (cancelled: CancellationException) {
