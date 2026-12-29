@@ -98,3 +98,52 @@ jobs:
           name: grok-social-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
+
+  smoke:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: Download verified candidate
+        uses: actions/download-artifact@v4
+        with:
+          name: grok-social-debug-apk
+          path: smoke-apk
+      - name: Android 35 emulator launch smoke (no private data)
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ ! -e /dev/kvm ]]; then
+            echo "::warning::No KVM on this runner; emulator smoke not executed."
+            exit 0
+          fi
+          sudo chmod a+rw /dev/kvm
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
+          set +o pipefail
+          yes | sdkmanager --licenses >/dev/null
+          set -o pipefail
+          sdkmanager "platform-tools" "emulator" "system-images;android-35;google_apis;x86_64"
+          echo no | avdmanager create avd -n grok-smoke -k "system-images;android-35;google_apis;x86_64" --force
+          emulator -avd grok-smoke -no-window -no-boot-anim -no-audio -no-snapshot -gpu swiftshader_indirect -memory 3072 > "$RUNNER_TEMP/grok-emulator.log" 2>&1 &
+          EMU_PID=$!
+          trap 'adb emu kill >/dev/null 2>&1 || true; kill "$EMU_PID" >/dev/null 2>&1 || true' EXIT
+          timeout 180 adb wait-for-device
+          boot=0
+          for i in $(seq 1 90); do
+            if [[ "$(adb shell getprop sys.boot_completed | tr -d '\r')" == "1" ]]; then boot=1; break; fi
+            sleep 2
+          done
+          if [[ "$boot" != "1" ]]; then tail -60 "$RUNNER_TEMP/grok-emulator.log"; exit 1; fi
+          adb shell input keyevent 82
+          adb install -r smoke-apk/app-debug.apk
+          adb logcat -c
+          adb shell am start -W -n com.suncli.groksocial/.MainActivity
+          found=0
+          for i in $(seq 1 8); do
+            sleep 5
+            if adb shell uiautomator dump /sdcard/grok-ui.xml >/dev/null 2>&1 && adb shell cat /sdcard/grok-ui.xml | grep -q 'Grok Social'; then found=1; break; fi
+          done
+          adb logcat -d -s AndroidRuntime:E || true
+          test "$found" = "1"
+          adb shell pidof com.suncli.groksocial
+          echo "SMOKE_PASS: Android 35 emulator installed APK, launched main screen, UI text verified. Not OPPO validation."

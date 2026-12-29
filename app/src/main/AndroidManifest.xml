@@ -30,6 +30,9 @@
             android:name="libOpenCL.so"
             android:required="false" />
         <activity
+            android:name=".DataBackupActivity"
+            android:exported="false" />
+        <activity
             android:name=".MediaInsightActivity"
             android:exported="true">
             <intent-filter>
