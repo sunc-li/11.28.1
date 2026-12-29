@@ -266,6 +266,15 @@ private fun GrokSocialApp(requestScreenCapture: Boolean = false) {
                                 Text("大模型文件需要额外占用设备存储空间；导入时会复制到应用私有目录。建议预留足够空间。")
                                 Text("模型状态：${runtimeSnapshot.message}")
                                 Text("运行后端：${runtimeSnapshot.backend}")
+                                if (runtimeSnapshot.totalMemoryMb > 0L) {
+                                    Text("设备内存：可用 ${runtimeSnapshot.availableMemoryMb} MB / 总计 ${runtimeSnapshot.totalMemoryMb} MB")
+                                }
+                                if (runtimeSnapshot.lastLoadDurationMs > 0L) {
+                                    Text("模型加载耗时：${runtimeSnapshot.lastLoadDurationMs} ms")
+                                }
+                                if (runtimeSnapshot.lastGenerationDurationMs > 0L) {
+                                    Text("最近推理：首段延迟 ${runtimeSnapshot.firstTokenLatencyMs} ms · 总耗时 ${runtimeSnapshot.lastGenerationDurationMs} ms · 输出片段 ${runtimeSnapshot.generatedChunks}")
+                                }
                                 Text(modelImportStatus, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 Button(
                                     onClick = { modelPicker.launch(arrayOf("*/*")) },
