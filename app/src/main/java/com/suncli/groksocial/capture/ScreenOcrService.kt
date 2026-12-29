@@ -128,10 +128,13 @@ class ScreenOcrService : Service() {
                                 .putString("suggestion_mode", "reply")
                             if (contactCandidate.isNotBlank()) edit.putString("contact_display_name", contactCandidate)
                             edit.apply()
-                            // OCR is input only. Never run a second, competing analysis
-                            // pipeline here: it used to overwrite the accessibility result
-                            // with a different/stale prompt every few seconds.
-                            com.suncli.groksocial.accessibility.ScreenReaderService.requestReanalysis()
+                            // OCR is input only. Re-analyze at a bounded cadence so
+                            // tiny OCR fluctuations cannot cancel every pending inference.
+                            val now = System.currentTimeMillis()
+                            if (now - lastOcrAnalysisAt >= 5_000L) {
+                                lastOcrAnalysisAt = now
+                                com.suncli.groksocial.accessibility.ScreenReaderService.requestReanalysis()
+                            }
                         }
                     }
                     .addOnCompleteListener {
