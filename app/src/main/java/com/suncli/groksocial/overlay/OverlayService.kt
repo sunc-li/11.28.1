@@ -57,7 +57,9 @@ class OverlayService : Service() {
             val detectedContact = prefs.getString("contact_display_name", "").orEmpty()
             val visibleContact = detectedContact.ifBlank { relationship.contactName.ifBlank { "正在识别…" } }
             val captureState = prefs.getString("capture_state", "等待读取当前聊天窗口").orEmpty()
-            val profileHeader = "当前聊天：$visibleContact\n人设：${relationship.personaName} · 关系阶段：${relationship.relationStage}\n识别状态：$captureState\n\n"
+            val accessibilityCount = prefs.getInt("accessibility_message_candidates", 0)
+            val ocrCount = prefs.getInt("ocr_message_candidates", 0)
+            val profileHeader = "当前聊天：$visibleContact\n人设：${relationship.personaName} · 关系阶段：${relationship.relationStage}\n识别状态：$captureState\n候选消息：无障碍 $accessibilityCount · OCR $ocrCount\n\n"
             val composeActive = prefs.getBoolean("compose_active", false)
             val analysisStartedAt = prefs.getLong("analysis_started_at", 0L)
             val analysisAge = if (analysisStartedAt > 0L) System.currentTimeMillis() - analysisStartedAt else 0L
