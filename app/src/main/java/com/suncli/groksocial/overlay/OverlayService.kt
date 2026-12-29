@@ -30,6 +30,9 @@ import com.suncli.groksocial.accessibility.AnalysisState
 import com.suncli.groksocial.ai.LocalModelRuntime
 import com.suncli.groksocial.CloudMascotView
 import com.suncli.groksocial.ai.RelationshipProfile
+import com.suncli.groksocial.ai.RelationshipRoadmap
+import com.suncli.groksocial.ai.RelationshipTree
+import com.suncli.groksocial.ai.RelationshipProgressStore
 import com.suncli.groksocial.ai.CoachReplyContract
 import kotlin.math.abs
 
@@ -48,6 +51,11 @@ class OverlayService : Service() {
     private var screenRecognitionButton: Button? = null
     private var mascot: CloudMascotView? = null
     private var collapseButtonView: Button? = null
+    private var stageTopicText: TextView? = null
+    private var stageCopy: Button? = null
+    private var stageMark: Button? = null
+    private var stageCandidate: RelationshipTree.Branch? = null
+    private var stageContact = ""
 
     private val refresh = object : Runnable {
         override fun run() {
@@ -64,8 +72,8 @@ class OverlayService : Service() {
                 else -> "开启截图识别"
             }
 
-            val relationship = RelationshipProfile.load(this@OverlayService)
             val detectedContact = prefs.getString("contact_display_name", "").orEmpty()
+            val relationship = RelationshipProfile.loadForContact(this@OverlayService, detectedContact)
             val visibleContact = detectedContact.ifBlank { "正在识别…" }
             val captureState = prefs.getString("capture_state", "等待读取当前聊天窗口").orEmpty()
             val accessibilityCount = prefs.getInt("accessibility_message_candidates", 0)
@@ -91,6 +99,19 @@ class OverlayService : Service() {
                 else -> "暂时没有读取到聊天文字。请查看上方识别状态与候选数；若系统撤回截图授权，可点重新授权截图。"
             }
             content?.text = (profileHeader + text).take(2600)
+            val chat = prefs.getString("latest_text", "").orEmpty()
+            val roadmap = RelationshipRoadmap.evaluate(relationship.relationStage, chat)
+            val marks = RelationshipProgressStore.load(this@OverlayService, detectedContact)
+            val plan = RelationshipTree.plan(roadmap.phase, chat, marks)
+            val latestIncoming = chat.lineSequence().lastOrNull { it.startsWith("对方：") || it.startsWith("我：") || it.startsWith("未知：") }.orEmpty()
+            stageCandidate = if (detectedContact.isNotBlank() && latestIncoming.startsWith("对方：")) plan.nextTopic else null
+            stageContact = detectedContact
+            stageTopicText?.text = if (detectedContact.isBlank()) "关系阶段：联系人未确认"
+                else "关系阶段：${roadmap.step.label} · 讨论进度 ${plan.confirmedCount}/${plan.totalCount}\n" +
+                    (stageCandidate?.let { "阶段话题：${it.title}\n要了解：${it.question}\n表达参考：${it.reply}\n下一步：${it.next}" }
+                        ?: roadmap.evidence)
+            stageCopy?.isEnabled = stageCandidate != null
+            stageMark?.isEnabled = stageCandidate != null
 
             val source = if (mode == "idle" && idle.isNotBlank()) idle else analysis
             val suggestionLines = extractSuggestionLines(source)
@@ -258,6 +279,35 @@ class OverlayService : Service() {
         scrollContent.addView(content)
         suggestions = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         scrollContent.addView(suggestions)
+        stageTopicText = TextView(this).apply {
+            text = "关系阶段：等待读取"; textSize = 11f; setTextColor(0xffdbeeff.toInt()); setPadding(dp(4),dp(5),dp(4),dp(4))
+        }
+        scrollContent.addView(stageTopicText)
+        val stageActions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        stageCopy = Button(this).apply {
+            text = "复制阶段话题"; textSize = 10f; isEnabled = false
+            setOnClickListener {
+                val branch = stageCandidate ?: return@setOnClickListener
+                val current = getSharedPreferences("local_screen_context", MODE_PRIVATE).getString("contact_display_name", "")
+                if (current != stageContact || stageContact.isBlank()) return@setOnClickListener
+                (getSystemService(CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("阶段话题", branch.reply))
+                Toast.makeText(this@OverlayService, "已复制参考表达，按真实情况发送", Toast.LENGTH_SHORT).show()
+            }
+        }
+        stageMark = Button(this).apply {
+            text = "标记已聊清"; textSize = 10f; isEnabled = false
+            setOnClickListener {
+                val branch = stageCandidate ?: return@setOnClickListener
+                val current = getSharedPreferences("local_screen_context", MODE_PRIVATE).getString("contact_display_name", "")
+                if (current != stageContact || stageContact.isBlank()) return@setOnClickListener
+                runCatching { RelationshipProgressStore.mark(this@OverlayService, stageContact, branch.id, true) }
+                    .onSuccess { Toast.makeText(this@OverlayService, "已记录讨论进度；未确认关系", Toast.LENGTH_SHORT).show() }
+                    .onFailure { Toast.makeText(this@OverlayService, "记录失败，请重试", Toast.LENGTH_SHORT).show() }
+            }
+        }
+        stageActions.addView(stageCopy, LinearLayout.LayoutParams(0,dp(38),1f))
+        stageActions.addView(stageMark, LinearLayout.LayoutParams(0,dp(38),1f))
+        scrollContent.addView(stageActions)
         scroll.addView(scrollContent)
         body!!.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
         val resizeRow = LinearLayout(this).apply { gravity = Gravity.END }

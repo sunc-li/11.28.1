@@ -605,6 +605,7 @@ private fun RelationshipProfileCard() {
             roadmap.discuss.forEach { task -> Text("· $task") }
             Text("表达参考（不是必须照念）：${roadmap.sample}")
             Text("进入下一阶段的依据：${roadmap.advanceWhen}")
+            RelationshipTreePanel(contact = profile.contactName, confirmedStage = profile.relationStage)
             OutlinedTextField(profile.contactNotes, { profile = profile.copy(contactNotes = it) }, label = { Text("对方资料与互动记录（尽量记录事实和时间）") }, modifier = Modifier.fillMaxWidth())
             Text("亲近度主观参考：" + profile.warmthScore + "/100")
             Slider(value = profile.warmthScore.toFloat(), onValueChange = { profile = profile.copy(warmthScore = it.toInt()) }, valueRange = 0f..100f)

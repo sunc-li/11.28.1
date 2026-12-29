@@ -94,6 +94,7 @@ object LocalAiEngine {
         // incoming message can establish the other person's boundary.
         val profile = RelationshipProfile.loadForContact(context, detectedContact)
         val roadmap = RelationshipRoadmap.evaluate(profile.relationStage, chatContext)
+        val treePlan = RelationshipTree.plan(roadmap.phase, chatContext, RelationshipProgressStore.load(context, detectedContact))
         val explicitBoundary = roadmap.phase == RelationshipRoadmap.Phase.PAUSE ||
             messages.filter { it.sender == "对方" }.takeLast(5).any { intent(it.text) == Intent.BOUNDARY }
         var modelFallbackReason: String? = null
@@ -106,7 +107,9 @@ object LocalAiEngine {
                 appendLine("你是中文聊天军师。只按真实对话给可发送的口语建议，先回答最新问题，再自然接话。不编造用户事实或对方好感，不施压、不操控。")
                 appendLine("风格：${profile.personaStyle.take(if (light) 45 else 200)}；阶段：${profile.relationStage.take(30)}；目标：${profile.personaGoal.take(if (light) 35 else 180)}")
                 val personal = PersonalMemoryStore.suggestionContext(context, chatContext, if (light) 115 else 450)
-                appendLine("关系阶段任务（双方确认才推进）：${roadmap.recommendation.take(if (light) 80 else 260)}")
+                appendLine("阶段任务（双方确认才推进）：${roadmap.recommendation.take(if (light) 65 else 230)}")
+                treePlan.currentTopic?.let { appendLine("最新对话相关分支：${it.title}。结合当前真实反馈继续，不背模板。") }
+                treePlan.nextTopic?.let { appendLine("待聊清：${it.title}；${it.question.take(if (light) 35 else 90)}。先回应最新话，不硬切话题。") }
                 if (personal.isNotBlank()) {
                     appendLine("本人已确认且允许用于建议的记忆（仅作理解和语气参考；不主动披露私人事实）：")
                     appendLine(personal)
@@ -305,6 +308,8 @@ object LocalAiEngine {
             appendLine("关系阶段（本人确认）：${roadmap.step.label}；$stageAdvice")
             appendLine("判断依据：${roadmap.evidence}")
             appendLine("本阶段沟通目标：${roadmap.step.discuss.joinToString("；")}")
+            appendLine("已确认讨论事项：${treePlan.confirmedCount}/${treePlan.totalCount}（不是好感分数）")
+            if (!boundary) treePlan.nextTopic?.let { appendLine("阶段话题：${it.title} · ${it.question}") }
             appendLine("联系人：${profile.contactName.ifBlank { "未命名联系人" }}；人设：${profile.personaName} · ${profile.personaStyle}")
             appendLine("识别统计：对方 ${others.size} 条 · 我 ${mine.size} 条 · 未知 ${unknown.size} 条")
             appendLine("归属原则：仅将明确标注为「对方」的消息用于对方态度判断；未知消息不猜测。")
