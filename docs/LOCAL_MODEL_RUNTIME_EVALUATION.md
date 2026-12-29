@@ -94,7 +94,13 @@ Qwen3-1.7B、Qwen3-4B 等模型有社区转换版本和公开设备数据，但�
 - 无法可靠识别联系人时，每次生成使用一次性会话键，不将未知聊天持久并入其他联系人会话。
 - 当前上下文仍以每次读取到的聊天快照为主，尚未做精细增量消息压缩；后续以实际聊天页面和长会话测试优化。
 
-## 9. 参考资料
+## 9. 构建工具兼容性修复
+
+- 初次接入 LiteRT-LM 0.21.0 时，旧 D8 在 dex 阶段报错：`Unsupported class file major version 69`，因此该次构建失败。
+- 将 Android Gradle Plugin 升级到 9.1.1、Gradle 升级到 9.3.1，并迁移 Android 模块使用 AGP 内置 Kotlin，目标是使用新版 D8/R8 处理依赖字节码。
+- 此次工具链升级仍需以更新后的 GitHub Actions 构建结果为准；若出现 AGP DSL 或插件兼容错误，继续按构建日志修复。
+
+## 10. 参考资料
 
 - LiteRT / LiteRT-LM 官方概览：https://developers.google.com/edge/litert
 - LiteRT-LM Android Kotlin 集成示例：https://github.com/google-ai-edge/litert-samples/tree/main/skills/android/litert-lm
