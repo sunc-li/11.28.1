@@ -161,7 +161,6 @@ object LocalAiEngine {
         val recent = others.takeLast(5)
         val kind = intent(latest)
         val boundary = recent.any { intent(it.text) == Intent.BOUNDARY }
-        val dryCount = recent.count { intent(it.text) == Intent.DRY }
         val early = profile.warmthScore < 30 ||
             profile.relationStage.contains("初识") || profile.relationStage.contains("刚认识")
         val reciprocity = when {
@@ -186,20 +185,6 @@ object LocalAiEngine {
                 best = "明白，我尊重你的意思，先不打扰了。"
                 playful = ""; direct = ""
                 reason = "及时收住比任何话术都重要。"
-            }
-            // A concrete question always outranks stale short-reply statistics.
-            // Do not show the canned "you go get busy" trio when the latest text
-            // contains a question cue, even if older messages were short.
-            kind == Intent.DRY && dryCount >= 3 &&
-                latest.length <= 6 &&
-                !has(latest, listOf("怎么", "为什么", "哪里", "哪儿", "什么", "吗", "还是", "是否", "是不是", "几点", "谁")) &&
-                !latest.endsWith("?") && !latest.endsWith("？") -> {
-                assessment = "最近连续出现简短回应，互动热度偏低；原因不能仅凭文字确定。"
-                rhythm = "放松一点，不连环提问，把主动权交还给对方。"
-                best = "哈哈，行，那你先忙你的。等你有空、有想聊的再来找我。"
-                playful = "好，那我先撤，不霸占你的消息列表了。"
-                direct = "感觉你现在可能不太方便聊，咱们改天再说。"
-                reason = "不抱怨、不追问，也不靠冷暴力换关注。"
             }
             kind == Intent.DISTRESSED -> {
                 assessment = "对方正在表达负面情绪，当前更需要被听见，而不是被调情或说教。"
