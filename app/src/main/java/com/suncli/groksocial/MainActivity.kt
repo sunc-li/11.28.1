@@ -326,7 +326,8 @@ private fun GrokSocialApp(requestScreenCapture: Boolean = false) {
                                 Text(status, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 Button(onClick = { selectedSection = "floating" }, modifier = Modifier.fillMaxWidth()) { Text("悬浮助手与权限设置") }
                                 Button(onClick = { selectedSection = "cloud" }, modifier = Modifier.fillMaxWidth()) { Text("DeepSeek 模型与费用控制") }
-                                Button(onClick = { selectedSection = "profile" }, modifier = Modifier.fillMaxWidth()) { Text("人设、联系人档案与军师对话") }
+                                Button(onClick = { context.startActivity(Intent(context, PersonalAgentActivity::class.java)) }, modifier = Modifier.fillMaxWidth()) { Text("我的智能体 · 长期记忆") }
+                                 Button(onClick = { selectedSection = "profile" }, modifier = Modifier.fillMaxWidth()) { Text("人设、联系人档案与军师对话") }
                                 Button(onClick = { selectedSection = "status" }, modifier = Modifier.fillMaxWidth()) { Text("识别状态与本机内容") }
                             }
                         }
@@ -388,6 +389,7 @@ private fun GrokSocialApp(requestScreenCapture: Boolean = false) {
                     }
                     "profile" -> {
                         RelationshipProfileCard()
+                        OutlinedButton(onClick = { context.startActivity(Intent(context, PersonalAgentActivity::class.java)) }, modifier = Modifier.fillMaxWidth()) { Text("打开我的智能体 · 个人长期记忆") }
                         Card(Modifier.fillMaxWidth()) {
                             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Text("主动和军师对话", style = MaterialTheme.typography.titleLarge)

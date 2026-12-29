@@ -103,6 +103,11 @@ object LocalAiEngine {
             val prompt = buildString {
                 appendLine("你是中文聊天军师。只按真实对话给可发送的口语建议，先回答最新问题，再自然接话。不编造用户事实或对方好感，不施压、不操控。")
                 appendLine("风格：${profile.personaStyle.take(if (light) 45 else 200)}；阶段：${profile.relationStage.take(30)}；目标：${profile.personaGoal.take(if (light) 35 else 180)}")
+                val personal = PersonalMemoryStore.suggestionContext(context, chatContext, if (light) 115 else 450)
+                if (personal.isNotBlank()) {
+                    appendLine("本人已确认且允许用于建议的记忆（仅作理解和语气参考；不主动披露私人事实）：")
+                    appendLine(personal)
+                }
                 if (!light) {
                     appendLine(RelationshipProfile.buildPromptContext(context, detectedContact).take(1000))
                     appendLine(KnowledgeLibrary.promptContext(context).take(500))
@@ -312,9 +317,11 @@ object LocalAiEngine {
         if (LocalModelRuntime.isReady) {
             try {
                 val profile = RelationshipProfile.loadForContact(context, contactName)
+                val personal = PersonalMemoryStore.suggestionContext(context, "$question\n$current", 120)
                 val prompt = "你是中文沟通军师，直接回答用户的问题。自然、简短、诚实，尊重对方拒绝。不要虚构事实、不要操控。\n" +
                     "用户问题：${question.takeLast(180)}\n" +
                     "风格：${profile.personaStyle.take(45)}；关系阶段：${profile.relationStage.take(30)}\n" +
+                    "本人允许用于建议的记忆：$personal（只用来理解本人，不主动披露）\n" +
                     "当前可确认对话：\n$current\n" +
                     "先给具体建议，再给一句可发送的口语。如果没识别到聊天内容就明确说明。"
                 val answer = kotlinx.coroutines.withTimeoutOrNull(25_000L) {
