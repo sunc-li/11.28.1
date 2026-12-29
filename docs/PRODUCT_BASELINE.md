@@ -16,6 +16,8 @@ This document is the acceptance baseline for future releases. A bug fix must not
 - Poll active supported chat window every 2 seconds; accessibility events may trigger an additional capture.
 - Merge duplicate accessibility nodes representing the same visible bubble; preserve repeated identical text at different vertical positions.
 - Exclude UI chrome, timestamps, input controls, and non-message labels from message counts.
+- The floating coach window must be secure/excluded from MediaProjection frames; OCR must never treat coach title, buttons, or suggestions as chat or contact names.
+- OCR is an input supplement only. A single analysis owner must publish suggestions; OCR must not run a competing cloud inference that overwrites the current result.
 - Attribute sender using bubble/container evidence where available; preserve UNKNOWN when evidence is insufficient.
 - Counts must reflect unique visible messages, not raw accessibility nodes.
 - Latest chronological message controls analysis. Never silently substitute an older incoming message when the latest message is UNKNOWN.
