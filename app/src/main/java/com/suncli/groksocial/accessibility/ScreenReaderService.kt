@@ -258,7 +258,11 @@ class ScreenReaderService : AccessibilityService() {
             // enhancement inside scheduleAnalysis is gated by composeActive.
             scheduleAnalysis(snapshot, prefs)
 
-            val latestIncoming = chatLines.lastOrNull {
+            // Idle follow-up is valid only when the chronologically last visible
+            // bubble is confidently attributed to the other person. Do not fall back
+            // to an older incoming bubble when the user or an unknown sender is last.
+            val chronologicalLast = chatLines.lastOrNull()
+            val latestIncoming = chronologicalLast?.takeIf {
                 it.attribution.sender == MessageAttribution.Sender.OTHER &&
                     it.attribution.confidence >= 70
             }?.text.orEmpty()
@@ -271,6 +275,12 @@ class ScreenReaderService : AccessibilityService() {
                 idleJob?.cancel()
                 mainHandler.removeCallbacks(idleCheck)
                 mainHandler.postDelayed(idleCheck, 10_000L)
+            } else if (latestIncoming.isBlank()) {
+                idleGeneration++
+                idleJob?.cancel()
+                mainHandler.removeCallbacks(idleCheck)
+                prefs.edit().putString("idle_openers", "")
+                    .putString("suggestion_mode", "reply").apply()
             }
         } else if (composeActive && !lastComposeActive && snapshot.isNotBlank()) {
             // Opening the compose box/keyboard must refresh advice even if messages did not change.
