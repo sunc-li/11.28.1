@@ -175,7 +175,7 @@ object LocalAiEngine {
                 playful = ""; direct = ""
                 reason = "及时收住比任何话术都重要。"
             }
-            dryCount >= 3 -> {
+            kind == Intent.DRY && dryCount >= 3 -> {
                 assessment = "最近连续出现简短回应，互动热度偏低；原因不能仅凭文字确定。"
                 rhythm = "放松一点，不连环提问，把主动权交还给对方。"
                 best = "哈哈，行，那你先忙你的。等你有空、有想聊的再来找我。"
