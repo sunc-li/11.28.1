@@ -177,7 +177,7 @@ private fun GrokSocialApp(requestScreenCapture: Boolean = false) {
                         Card(Modifier.fillMaxWidth()) {
                             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 Text("功能中心", style = MaterialTheme.typography.titleLarge)
-                                Text("只有当你打开聊天输入框、光标处于输入框且系统键盘显示时，才会自动分析并调用 DeepSeek。浏览屏幕、切换页面和等待时不会调用云端模型。")
+                                Text("读取到聊天文字后会自动进行本机分析；只有你主动开启 DeepSeek 云端分析，且聊天输入框聚焦、系统键盘显示时，才会发送上下文。浏览屏幕、切换页面和闲置等待不会触发云端请求。")
                                 Text(status, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 Button(onClick = { selectedSection = "floating" }, modifier = Modifier.fillMaxWidth()) { Text("悬浮助手与权限设置") }
                                 Button(onClick = { selectedSection = "cloud" }, modifier = Modifier.fillMaxWidth()) { Text("DeepSeek 模型与费用控制") }
