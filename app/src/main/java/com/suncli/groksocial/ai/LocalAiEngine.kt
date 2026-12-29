@@ -318,8 +318,9 @@ object LocalAiEngine {
     }
 
     fun suggestIdle(context: Context, chatContext: String): String {
-        val latest = parse(chatContext).lastOrNull { it.sender == "对方" }?.text.orEmpty()
-        if (latest.isBlank()) return "分析：没有可靠识别到对方最近发言。\n建议：不必为了维持聊天而硬找话题，等有真实内容再自然开启。"
+        val chronologicalLatest = parse(chatContext).lastOrNull()
+        val latest = chronologicalLatest?.takeIf { it.sender == "对方" }?.text.orEmpty()
+        if (latest.isBlank()) return "分析：当前最新一条消息不是可确认的对方发言，或发送者归属不明确；不生成基于旧消息的延续话题。\n建议：等待对方新消息，或先核对最新消息归属。"
         if (intent(latest) == Intent.BOUNDARY) return "分析：对方最近表达了明确边界或不适。\n建议：停止主动联系，给对方空间。"
         return "分析：对方最近提到「${topic(latest)}」。\n建议：如果你有真实相关经历，可以分享一件具体小事；不必为了刷存在感而硬发消息。"
     }
