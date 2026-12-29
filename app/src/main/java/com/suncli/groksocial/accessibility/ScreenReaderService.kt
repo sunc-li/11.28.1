@@ -276,10 +276,13 @@ class ScreenReaderService : AccessibilityService() {
                 mainHandler.removeCallbacks(idleCheck)
                 mainHandler.postDelayed(idleCheck, 10_000L)
             } else if (latestIncoming.isBlank()) {
+                lastIncomingMessage = ""
                 idleGeneration++
                 idleJob?.cancel()
                 mainHandler.removeCallbacks(idleCheck)
-                prefs.edit().putString("idle_openers", "")
+                prefs.edit().putString("last_incoming_message", "")
+                    .putLong("last_incoming_at", 0L)
+                    .putString("idle_openers", "")
                     .putString("suggestion_mode", "reply").apply()
             }
         } else if (composeActive && !lastComposeActive && snapshot.isNotBlank()) {
