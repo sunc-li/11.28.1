@@ -39,6 +39,9 @@ class ScreenOcrService : Service() {
     private var handler: Handler? = null
     private val processing = AtomicBoolean(false)
     private var lastOcrAt = 0L
+    @Volatile private var destroying = false
+    @Volatile private var stoppedBySystem = false
+    private var startupFailed = false
     private val recognizer by lazy {
         TextRecognition.getClient(ChineseTextRecognizerOptions.Builder().build())
     }
@@ -57,10 +60,15 @@ class ScreenOcrService : Service() {
             projection = manager.getMediaProjection(code, data)
             startCapture()
             getSharedPreferences("local_screen_context", MODE_PRIVATE).edit()
+                .putBoolean("manual_screen_recognition", true)
+                .putBoolean("ocr_reauthorization_needed", false)
                 .putString("ocr_state", "屏幕 OCR 运行中（系统录屏指示可见）").apply()
         } catch (e: Exception) {
+            startupFailed = true
             getSharedPreferences("local_screen_context", MODE_PRIVATE).edit()
-                .putString("ocr_state", "OCR 启动失败：${e.message}").apply()
+                .putBoolean("manual_screen_recognition", false)
+                .putBoolean("ocr_reauthorization_needed", true)
+                .putString("ocr_state", "OCR 启动失败，请重新授权：${e.message}").apply()
             stopSelf()
         }
         return START_NOT_STICKY
@@ -92,10 +100,11 @@ class ScreenOcrService : Service() {
                 plane.buffer.rewind()
                 padded.copyPixelsFromBuffer(plane.buffer)
                 val bitmap = Bitmap.createBitmap(padded, 0, 0, width, height)
-                padded.recycle()
+                if (bitmap !== padded) padded.recycle()
                 image.close()
                 recognizer.process(InputImage.fromBitmap(bitmap, 0))
                     .addOnSuccessListener { result ->
+                        if (destroying || stoppedBySystem) return@addOnSuccessListener
                         val screenWidth = width
                         val screenHeight = height
                         val allLines = result.textBlocks.flatMap { it.lines }
@@ -131,13 +140,26 @@ class ScreenOcrService : Service() {
             }
         }, handler)
         projection?.registerCallback(object : MediaProjection.Callback() {
-            override fun onStop() { stopSelf() }
+            override fun onStop() {
+                if (destroying) return
+                stoppedBySystem = true
+                val prefs = getSharedPreferences("local_screen_context", MODE_PRIVATE)
+                // System lock or revocation ends the MediaProjection session.
+                // Never reuse a revoked consent token or restart it silently.
+                if (prefs.getBoolean("manual_screen_recognition", false)) {
+                    prefs.edit().putBoolean("manual_screen_recognition", false)
+                        .putBoolean("ocr_reauthorization_needed", true)
+                        .putString("ocr_state", "系统已结束截图授权（锁屏或撤销）；解锁后请点重新授权截图，无障碍识别独立运行").apply()
+                    ScreenReaderService.invalidateOcr()
+                }
+                stopSelf()
+            }
         }, handler)
         virtualDisplay = projection?.createVirtualDisplay(
             "GrokSocialScreenOCR", width, height, density,
             DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
             imageReader!!.surface, null, handler
-        )
+        ) ?: error("未能创建已授权的截图采集会话")
     }
 
     private fun isCoachOverlayText(value: String): Boolean {
@@ -147,7 +169,7 @@ class ScreenOcrService : Service() {
             "复制后粘贴", "调整大小", "收起", "展开", "首选回复",
             "轻松备选", "直接备选", "回复建议", "局势判断", "节奏建议",
             "一句话拆解", "情绪价值", "人设一致性", "互动投入", "关系阶段",
-            "识别统计", "本地军师", "分析模式", "归属原则", "本地能力"
+            "识别统计", "候选消息", "识别状态", "截图状态", "重新授权截图", "本地军师", "分析模式", "归属原则", "本地能力"
         )
         return markers.any { normalized.contains(it.lowercase()) }
     }
@@ -170,14 +192,21 @@ class ScreenOcrService : Service() {
     }
 
     override fun onDestroy() {
+        destroying = true
         virtualDisplay?.release()
         imageReader?.close()
         projection?.stop()
         worker?.quitSafely()
         runCatching { recognizer.close() }
-        getSharedPreferences("local_screen_context", MODE_PRIVATE).edit()
-            .putBoolean("manual_screen_recognition", false)
-            .putString("ocr_state", "屏幕 OCR 已停止").apply()
+        val prefs = getSharedPreferences("local_screen_context", MODE_PRIVATE)
+        if (!stoppedBySystem && !startupFailed && prefs.getBoolean("manual_screen_recognition", false)) {
+            prefs.edit().putBoolean("manual_screen_recognition", false)
+                .putBoolean("ocr_reauthorization_needed", true)
+                .putString("ocr_state", "截图服务已结束；请重新授权截图，无障碍识别独立运行").apply()
+        } else {
+            prefs.edit().putBoolean("manual_screen_recognition", false).apply()
+        }
+        ScreenReaderService.invalidateOcr()
         stopForeground(STOP_FOREGROUND_REMOVE)
         super.onDestroy()
     }

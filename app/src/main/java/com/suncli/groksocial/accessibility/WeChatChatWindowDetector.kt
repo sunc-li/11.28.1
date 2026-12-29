@@ -1,21 +1,48 @@
 package com.suncli.groksocial.accessibility
 
-/** Conservative conversation-page gate for the WeChat package. */
+/** Conversation evidence and viewport-relative composer geometry for the WeChat package. */
 object WeChatChatWindowDetector {
     data class Signals(
         val hasBottomComposer: Boolean,
         val hasConversationTitle: Boolean,
-        val hasBubbleLikeText: Boolean
+        val hasBubbleLikeText: Boolean,
+        val hasChatToolbar: Boolean = false,
+        val keyboardVisible: Boolean = false,
+        val hasMessageSemantics: Boolean = false,
+        val hasSearchField: Boolean = false
     )
 
     data class Decision(val isConversation: Boolean, val reason: String)
 
+    /** All positions use screen pixels in one coordinate space, including an IME-resized root. */
+    fun composerAtBottom(top: Int, bottom: Int, viewportTop: Int, viewportBottom: Int, focused: Boolean): Boolean {
+        val visibleHeight = viewportBottom - viewportTop
+        if (visibleHeight <= 0 || bottom <= top || top < viewportTop || bottom > viewportBottom + 8) return false
+        val maxGap = (visibleHeight * if (focused) 0.25f else 0.18f).toInt().coerceAtLeast(8)
+        return viewportBottom - bottom <= maxGap && top >= viewportTop + (visibleHeight * 0.30f).toInt()
+    }
+
+    /** Control descriptions are stronger evidence than a generic edit field or keyboard. */
+    fun toolbarRole(label: String): String? {
+        val text = label.trim().replace(" ", "")
+        return when (text) {
+            "切换到按住说话", "切换到语音", "切换到键盘", "切换到文字输入", "按住说话", "语音输入" -> "voice"
+            "表情", "表情面板", "打开表情", "关闭表情" -> "emoji"
+            "+", "＋", "更多功能", "添加附件" -> "more"
+            "发送" -> "send"
+            else -> null
+        }
+    }
+
     fun classify(signals: Signals): Decision {
-        if (!signals.hasBottomComposer) return Decision(false, "no-bottom-composer")
-        if (signals.hasConversationTitle && signals.hasBubbleLikeText)
-            return Decision(true, "composer-title-and-bubble-text")
-        if (signals.hasConversationTitle)
-            return Decision(true, "composer-and-conversation-title")
-        return Decision(false, "insufficient-conversation-evidence")
+        if (signals.hasSearchField) return Decision(false, "search-page")
+        if (!signals.hasConversationTitle) return Decision(false, "no-conversation-title")
+        if (signals.hasBottomComposer)
+            return Decision(true, if (signals.hasBubbleLikeText) "composer-title-and-bubble-text" else "composer-and-conversation-title")
+        if (signals.hasChatToolbar)
+            return Decision(true, "chat-toolbar-and-title")
+        if (signals.keyboardVisible && signals.hasBubbleLikeText && signals.hasMessageSemantics)
+            return Decision(true, "keyboard-title-and-message-structure")
+        return Decision(false, "no-bottom-composer")
     }
 }

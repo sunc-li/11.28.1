@@ -195,14 +195,18 @@ private fun GrokSocialApp(requestScreenCapture: Boolean = false) {
                 putExtra(ScreenOcrService.EXTRA_RESULT_CODE, result.resultCode)
                 putExtra(ScreenOcrService.EXTRA_RESULT_DATA, result.data)
             }
+            context.getSharedPreferences("local_screen_context", 0).edit()
+                .putBoolean("manual_screen_recognition", true)
+                .putBoolean("ocr_reauthorization_needed", false)
+                .putString("ocr_state", "正在启动已授权的截图识别").apply()
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) context.startForegroundService(captureIntent)
             else context.startService(captureIntent)
-            context.getSharedPreferences("local_screen_context", 0).edit()
-                .putBoolean("manual_screen_recognition", true).apply()
             status = "屏幕 OCR 已获系统授权，正在持续识别；悬浮窗保持运行"
         } else {
             context.getSharedPreferences("local_screen_context", 0).edit()
-                .putBoolean("manual_screen_recognition", false).apply()
+                .putBoolean("manual_screen_recognition", false)
+                .putBoolean("ocr_reauthorization_needed", false)
+                .putString("ocr_state", "你取消了截图授权，OCR 未启动").apply()
             status = "你取消了屏幕捕获授权，OCR 未启动"
         }
         (context as? MainActivity)?.clearCaptureRequest()
@@ -442,6 +446,10 @@ private fun GrokSocialApp(requestScreenCapture: Boolean = false) {
                                 OutlinedButton(onClick = { screenCaptureLauncher.launch(projectionManager.createScreenCaptureIntent()) },
                                     modifier = Modifier.fillMaxWidth()) { Text("授权屏幕 OCR（可选）") }
                                 OutlinedButton(onClick = {
+                                    context.getSharedPreferences("local_screen_context", 0).edit()
+                                        .putBoolean("manual_screen_recognition", false)
+                                        .putBoolean("ocr_reauthorization_needed", false)
+                                        .putString("ocr_state", "你已手动关闭屏幕识别；无障碍识别独立运行").apply()
                                     context.stopService(Intent(context, ScreenOcrService::class.java))
                                     status = "屏幕 OCR 已停止"
                                 }, modifier = Modifier.fillMaxWidth()) { Text("停止屏幕 OCR") }

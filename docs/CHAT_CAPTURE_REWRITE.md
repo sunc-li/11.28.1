@@ -33,3 +33,11 @@ Version 0.9.14 used a broad accessibility-node text harvest. Any non-editable te
 ## Acceptance boundary
 
 Passing unit tests and GitHub Actions proves compilation and deterministic classifier behavior only. It does not prove WeChat can be read on a real phone. The release must be tested against the actual WeChat screen before claiming the plus button and message extraction issues are resolved.
+
+## 0.9.17 — OPPO field-feedback follow-up
+
+The OPPO Find X7 user reported that a confirmed WeChat conversation with the keyboard visible still showed `no-bottom-composer` and zero accessibility/OCR candidates. The previous gate used fixed full-screen-height fractions and required an editable accessibility node, so a missing or IME-resized composer could prevent either capture path. This patch uses the real app/keyboard viewport, recognises explicit chat toolbar evidence or keyboard plus semantic message evidence, rejects search pages, and exposes node/control/title/keyboard counts without message text. The same confirmed composer boundary scopes OCR. It also avoids recycling an OCR bitmap when the cropped bitmap is identical to its source.
+
+Android's MediaProjection consent ends on lock or system revocation (Android 15 QPR1+); each new capture session requires user approval. On stop, the overlay now states that screenshot authorization ended and offers reauthorization, while accessibility reading remains independent. Locked windows are excluded and stale OCR text is invalidated. Explicit manual stop remains distinct from system termination.
+
+**Verification:** run the regression tests, build the APK, then verify on the user's phone with an actual WeChat chat (keyboard open/closed), a search page, and lock/unlock. CI does not establish device acceptance. If the gate still fails, record only the diagnostic counts, not private chat content.

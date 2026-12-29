@@ -1,6 +1,9 @@
 package com.suncli.groksocial.accessibility
 
 import android.accessibilityservice.AccessibilityService
+import android.app.KeyguardManager
+import android.util.DisplayMetrics
+import android.view.WindowManager
 import android.content.Intent
 import android.graphics.Rect
 import android.os.Bundle
@@ -160,6 +163,10 @@ class ScreenReaderService : AccessibilityService() {
     /** Polling is intentional: some chat apps update their tree without a useful event. */
     private fun captureActiveWindow(eventPackage: String = "") {
         val prefs = getSharedPreferences("local_screen_context", MODE_PRIVATE)
+        if (getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == true) {
+            clearCapture(prefs, "屏幕已锁定；解锁后自动恢复聊天文字读取")
+            return
+        }
         val root = rootInActiveWindow
         if (root == null) {
             clearCapture(prefs, "当前窗口暂未开放可读取内容")
@@ -227,16 +234,17 @@ class ScreenReaderService : AccessibilityService() {
             mainHandler.removeCallbacks(idleCheck)
         }
 
-        if (sourcePackage == "com.tencent.mm") {
-            val weChatDecision = inspectWeChatWindow(root)
-            prefs.edit().putString("wechat_window_state", weChatDecision.reason).apply()
-            if (!weChatDecision.isConversation) {
-                clearCapture(prefs, "微信当前页面未确认是聊天会话（${weChatDecision.reason}）")
+        val weChat = if (sourcePackage == "com.tencent.mm") inspectWeChatWindow(root) else null
+        if (weChat != null) {
+            prefs.edit().putString("wechat_window_state", weChat.diagnostics).apply()
+            if (!weChat.decision.isConversation) {
+                clearCapture(prefs, "微信当前页未确认是聊天会话（${weChat.diagnostics}）")
                 return
             }
         }
 
-        val uiState = inspectUi(root)
+        val inspectedUi = inspectUi(root)
+        val uiState = if (weChat != null) inspectedUi.copy(composerTop = weChat.composerTop) else inspectedUi
         val composeActive = isSupportedChatApp(sourcePackage) && uiState.inputFocused && uiState.keyboardVisible
         prefs.edit().putBoolean("input_focused", uiState.inputFocused)
             .putBoolean("keyboard_visible", uiState.keyboardVisible)
@@ -465,8 +473,9 @@ class ScreenReaderService : AccessibilityService() {
     private fun collectChatLines(root: AccessibilityNodeInfo, prefs: android.content.SharedPreferences, composerTop: Int?): Pair<List<ChatLine>, String> {
         val found = mutableListOf<ChatLine>()
         val headerCandidates = mutableListOf<ChatLine>()
-        val width = resources.displayMetrics.widthPixels
-        val height = resources.displayMetrics.heightPixels
+        val metrics = realDisplayMetrics()
+        val width = metrics.widthPixels
+        val height = metrics.heightPixels
 
         fun visit(node: AccessibilityNodeInfo?, depth: Int) {
             if (node == null || depth > 22 || found.size >= 180) return
@@ -576,17 +585,44 @@ class ScreenReaderService : AccessibilityService() {
         return corrected to contact
     }
 
+    private data class WeChatWindowInspection(
+        val decision: WeChatChatWindowDetector.Decision,
+        val composerTop: Int?,
+        val diagnostics: String
+    )
+
+    @Suppress("DEPRECATION")
+    private fun realDisplayMetrics(): DisplayMetrics = DisplayMetrics().also {
+        (getSystemService(WINDOW_SERVICE) as WindowManager).defaultDisplay.getRealMetrics(it)
+    }
+
     /**
-     * WeChat is gated by chat-page structure rather than package name alone.
-     * The detector intentionally requires a bottom composer and a conversation title;
-     * the message body may be absent in an empty conversation.
+     * Calculate the visible app viewport from actual screen coordinates, not an
+     * arbitrary fraction of the display. A resized chat can end above the IME.
+     * When an OEM does not expose the edit node, conversation-specific toolbar
+     * controls or semantic message structure can independently confirm the page.
      */
-    private fun inspectWeChatWindow(root: AccessibilityNodeInfo): WeChatChatWindowDetector.Decision {
-        val width = resources.displayMetrics.widthPixels
-        val height = resources.displayMetrics.heightPixels
-        var hasBottomComposer = false
+    private fun inspectWeChatWindow(root: AccessibilityNodeInfo): WeChatWindowInspection {
+        val metrics = realDisplayMetrics()
+        val width = metrics.widthPixels
+        val height = metrics.heightPixels
+        val rootBounds = Rect().also { root.getBoundsInScreen(it) }
+        val viewportTop = rootBounds.top.coerceIn(0, (height - 1).coerceAtLeast(0))
+        val appBottom = rootBounds.bottom.takeIf { it > viewportTop }?.coerceAtMost(height) ?: height
+        val ime = runCatching { windows.filter { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD } }.getOrDefault(emptyList())
+        val imeTop = ime.mapNotNull { window ->
+            val bounds = Rect().also { window.getBoundsInScreen(it) }
+            bounds.top.takeIf { it > viewportTop && it < height && bounds.height() > 0 }
+        }.minOrNull()
+        val viewportBottom = minOf(appBottom, imeTop ?: appBottom)
+        val keyboardVisible = imeTop != null
+        var composerTop: Int? = null
+        var editableCount = 0
         var hasConversationTitle = false
         var hasBubbleLikeText = false
+        var hasMessageSemantics = false
+        var hasSearchField = false
+        val toolbar = mutableMapOf<String, Int>()
         val stack = ArrayDeque<AccessibilityNodeInfo>()
         stack.addLast(root)
         var visited = 0
@@ -598,23 +634,57 @@ class ScreenReaderService : AccessibilityService() {
                 runCatching { node.getBoundsInScreen(bounds) }
                 val cls = node.className?.toString().orEmpty()
                 val value = node.text?.toString()?.trim().orEmpty()
-                val editable = node.isEditable || cls.contains("EditText", true)
-                if (editable && bounds.height() > 0 && (bounds.top > height * 0.62f ||
-                        (node.isFocused && bounds.top > height * 0.30f)))
-                    hasBottomComposer = true
-                if (value.length in 2..24 && !isUiChrome(value) && bounds.height() > 0 &&
-                    bounds.top < height * 0.14f && bounds.width() < width * 0.8f)
+                val description = node.contentDescription?.toString()?.trim().orEmpty()
+                val editable = !node.isPassword && (node.isEditable || cls.contains("EditText", true))
+                if (editable) {
+                    editableCount++
+                    val isSearch = listOf(description, node.hintText?.toString().orEmpty()).any {
+                        it.startsWith("搜索") || it.equals("search", true)
+                    }
+                    if (isSearch || (bounds.height() > 0 &&
+                            bounds.top < viewportTop + (viewportBottom - viewportTop) * 0.20f))
+                        hasSearchField = true
+                    if (!isSearch && bounds.width() > 0 && WeChatChatWindowDetector.composerAtBottom(
+                            bounds.top, bounds.bottom, viewportTop, viewportBottom,
+                            node.isFocused || node.isAccessibilityFocused
+                        )) composerTop = maxOf(composerTop ?: 0, bounds.top)
+                }
+                if (value.length in 2..32 && !isUiChrome(value) && bounds.height() > 0 &&
+                    bounds.top >= viewportTop && bounds.top < viewportTop + height * 0.16f &&
+                    bounds.width() < width * 0.85f)
                     hasConversationTitle = true
-                if (!editable && !node.isClickable && value.length in 2..500 &&
-                    bounds.top >= height * 0.14f && bounds.bottom <= height * 0.82f &&
-                    bounds.width() < width * 0.92f)
+                val role = WeChatChatWindowDetector.toolbarRole(description)
+                    ?: WeChatChatWindowDetector.toolbarRole(value)
+                if (role != null && bounds.width() > 0 && WeChatChatWindowDetector.composerAtBottom(
+                        bounds.top, bounds.bottom, viewportTop, viewportBottom, true
+                    )) toolbar[role] = minOf(toolbar[role] ?: bounds.top, bounds.top)
+                if (!editable && value.length in 1..500 && !isUiChrome(value) &&
+                    bounds.top >= viewportTop + height * 0.14f &&
+                    bounds.bottom <= viewportBottom && bounds.width() < width * 0.92f &&
+                    bounds.width() >= 12 && bounds.height() >= 10) {
                     hasBubbleLikeText = true
+                    val semantic = listOf(node.viewIdResourceName.orEmpty(), node.parent?.viewIdResourceName.orEmpty()).joinToString(" ").lowercase()
+                    if (listOf("message_content", "msg_content", "chat_item", "bubble", "message_list").any { semantic.contains(it) })
+                        hasMessageSemantics = true
+                }
             }
             for (i in 0 until node.childCount) node.getChild(i)?.let { stack.addLast(it) }
         }
-        return WeChatChatWindowDetector.classify(
-            WeChatChatWindowDetector.Signals(hasBottomComposer, hasConversationTitle, hasBubbleLikeText)
+        val hasChatToolbar = toolbar.size >= 2 && toolbar.keys.any { it == "voice" || it == "emoji" || it == "more" }
+        val decision = WeChatChatWindowDetector.classify(
+            WeChatChatWindowDetector.Signals(
+                composerTop != null, hasConversationTitle, hasBubbleLikeText,
+                hasChatToolbar, keyboardVisible, hasMessageSemantics, hasSearchField
+            )
         )
+        // Without a recognised editable node, exclude the toolbar row or a
+        // conservative composer band above the confirmed keyboard from OCR.
+        val fallbackTop = if (hasChatToolbar) toolbar.values.minOrNull()
+            else if (keyboardVisible && hasMessageSemantics) viewportBottom - (metrics.density * 72).toInt()
+            else null
+        val confirmedTop = if (decision.isConversation) (composerTop ?: fallbackTop) else null
+        val diagnostics = "${decision.reason}；输入节点 ${editableCount}，工具栏 ${toolbar.size}，标题 ${if (hasConversationTitle) 1 else 0}，键盘 ${if (keyboardVisible) 1 else 0}"
+        return WeChatWindowInspection(decision, confirmedTop, diagnostics)
     }
     private fun isSupportedChatApp(packageName: String): Boolean =
         ChatAppAdapter.resolve(packageName) != null
@@ -755,6 +825,27 @@ class ScreenReaderService : AccessibilityService() {
         @Volatile private var activeInstance: ScreenReaderService? = null
 
         fun currentOcrScope(): CaptureScope? = activeInstance?.ocrScope
+
+        fun invalidateOcr() {
+            val service = activeInstance ?: return
+            service.mainHandler.post {
+                if (service.destroyed) return@post
+                val prefs = service.getSharedPreferences("local_screen_context", MODE_PRIVATE)
+                if (service.getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == true) {
+                    service.clearCapture(prefs, "屏幕已锁定；解锁后自动恢复聊天文字读取")
+                    return@post
+                }
+                val hadOcr = !prefs.getString("latest_ocr_text", "").isNullOrBlank()
+                prefs.edit().putString("latest_ocr_text", "").putInt("ocr_message_candidates", 0).apply()
+                if (hadOcr) {
+                    service.analysisGeneration++
+                    service.analysisJob?.cancel()
+                    val base = service.ocrScope?.base.orEmpty()
+                    prefs.edit().putString("latest_text", base).putString("latest_analysis", "").apply()
+                    if (base.isNotBlank()) service.scheduleAnalysis(base, prefs)
+                }
+            }
+        }
 
         fun acceptOcr(scope: CaptureScope, text: String, count: Int, frameAt: Long) {
             val service = activeInstance ?: return

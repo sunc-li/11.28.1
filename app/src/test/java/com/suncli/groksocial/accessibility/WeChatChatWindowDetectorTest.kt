@@ -25,4 +25,35 @@ class WeChatChatWindowDetectorTest {
         )
         assertFalse(result.isConversation)
     }
+
+    @Test fun resizedWindowWithKeyboardAcceptsComposerNearVisibleBottom() {
+        assertTrue(WeChatChatWindowDetector.composerAtBottom(1080, 1160, 0, 1200, true))
+        assertFalse(WeChatChatWindowDetector.composerAtBottom(60, 130, 0, 1200, true))
+    }
+
+    @Test fun chatToolbarCanConfirmHiddenEditableNode() {
+        assertTrue(WeChatChatWindowDetector.classify(
+            WeChatChatWindowDetector.Signals(false, true, true, hasChatToolbar = true)
+        ).isConversation)
+    }
+
+    @Test fun keyboardAloneCannotConfirmConversation() {
+        assertFalse(WeChatChatWindowDetector.classify(
+            WeChatChatWindowDetector.Signals(false, true, true, keyboardVisible = true)
+        ).isConversation)
+        assertTrue(WeChatChatWindowDetector.classify(
+            WeChatChatWindowDetector.Signals(false, true, true, keyboardVisible = true, hasMessageSemantics = true)
+        ).isConversation)
+    }
+
+    @Test fun explicitlyDetectedSearchNeverConfirmsConversation() {
+        assertFalse(WeChatChatWindowDetector.classify(
+            WeChatChatWindowDetector.Signals(true, true, true, hasChatToolbar = true, hasSearchField = true)
+        ).isConversation)
+    }
+
+    @Test fun genericSearchControlDoesNotCountAsChatToolbar() {
+        assertTrue(WeChatChatWindowDetector.toolbarRole("搜索") == null)
+        assertTrue(WeChatChatWindowDetector.toolbarRole("切换到按住说话") == "voice")
+    }
 }

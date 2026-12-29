@@ -51,7 +51,12 @@ class OverlayService : Service() {
             val mode = prefs.getString("suggestion_mode", "reply").orEmpty()
             val inputFocused = prefs.getBoolean("input_focused", false)
             val recognitionOn = prefs.getBoolean("manual_screen_recognition", false)
-            screenRecognitionButton?.text = if (recognitionOn) "关闭截图识别" else "开启截图识别"
+            val reauthorizeOcr = prefs.getBoolean("ocr_reauthorization_needed", false)
+            screenRecognitionButton?.text = when {
+                recognitionOn -> "关闭截图识别"
+                reauthorizeOcr -> "重新授权截图"
+                else -> "开启截图识别"
+            }
 
             val relationship = RelationshipProfile.load(this@OverlayService)
             val detectedContact = prefs.getString("contact_display_name", "").orEmpty()
@@ -59,7 +64,8 @@ class OverlayService : Service() {
             val captureState = prefs.getString("capture_state", "等待读取当前聊天窗口").orEmpty()
             val accessibilityCount = prefs.getInt("accessibility_message_candidates", 0)
             val ocrCount = prefs.getInt("ocr_message_candidates", 0)
-            val profileHeader = "当前聊天：$visibleContact\n人设：${relationship.personaName} · 关系阶段：${relationship.relationStage}\n识别状态：$captureState\n候选消息：无障碍 $accessibilityCount · OCR $ocrCount\n\n"
+            val ocrState = prefs.getString("ocr_state", "截图识别未启动").orEmpty()
+            val profileHeader = "当前聊天：$visibleContact\n人设：${relationship.personaName} · 关系阶段：${relationship.relationStage}\n识别状态：$captureState\n截图状态：$ocrState\n候选消息：无障碍 $accessibilityCount · OCR $ocrCount\n\n"
             val composeActive = prefs.getBoolean("compose_active", false)
             val analysisStartedAt = prefs.getLong("analysis_started_at", 0L)
             val analysisAge = if (analysisStartedAt > 0L) System.currentTimeMillis() - analysisStartedAt else 0L
@@ -71,7 +77,7 @@ class OverlayService : Service() {
                     "分析超过30秒仍未完成。请检查网络、DeepSeek API Key 和输入框权限，然后重新触发分析。"
                 !prefs.getString("latest_text", null).isNullOrBlank() ->
                     "已读取到聊天内容，正在生成建议…"
-                else -> "暂时没有读取到聊天文字。请确认已开启本应用的无障碍权限；若聊天软件不开放文字，可单独开启截图识别。"
+                else -> "暂时没有读取到聊天文字。请查看上方识别状态与候选数；若系统撤回截图授权，可点重新授权截图。"
             }
             content?.text = (profileHeader + text).take(2600)
 
@@ -190,6 +196,7 @@ class OverlayService : Service() {
                 val active = prefs.getBoolean("manual_screen_recognition", false)
                 if (active) {
                     prefs.edit().putBoolean("manual_screen_recognition", false)
+                        .putBoolean("ocr_reauthorization_needed", false)
                         .putString("ocr_state", "你已手动关闭屏幕识别；悬浮助手继续运行").apply()
                     stopService(Intent(this@OverlayService, com.suncli.groksocial.capture.ScreenOcrService::class.java))
                     text = "开启截图识别"
