@@ -199,8 +199,18 @@ class ScreenReaderService : AccessibilityService() {
             mainHandler.removeCallbacks(idleCheck)
         }
 
-        val uiState = inspectUi(root)
-        val composeActive = isSupportedChatApp(sourcePackage) && uiState.inputFocused && uiState.keyboardVisible
+        if (sourcePackage == "com.tencent.mm") {
+            val weChatDecision = inspectWeChatWindow(root)
+            prefs.edit().putString("wechat_window_state", weChatDecision.reason).apply()
+            if (!weChatDecision.isConversation) {
+                prefs.edit().putString("capture_state", "微信当前页面未确认是聊天会话（${weChatDecision.reason}）")
+                    .putInt("accessibility_message_candidates", 0)
+                    .apply()
+                return
+            }
+        }
+
+        val uiState = inspectUi(root)        val composeActive = isSupportedChatApp(sourcePackage) && uiState.inputFocused && uiState.keyboardVisible
         prefs.edit().putBoolean("input_focused", uiState.inputFocused)
             .putBoolean("keyboard_visible", uiState.keyboardVisible)
             .putBoolean("compose_active", composeActive)
@@ -508,6 +518,45 @@ class ScreenReaderService : AccessibilityService() {
         return corrected to contact
     }
 
+    /**
+     * WeChat is gated by chat-page structure rather than package name alone.
+     * The detector intentionally requires a bottom composer and a conversation title;
+     * the message body may be absent in an empty conversation.
+     */
+    private fun inspectWeChatWindow(root: AccessibilityNodeInfo): WeChatChatWindowDetector.Decision {
+        val width = resources.displayMetrics.widthPixels
+        val height = resources.displayMetrics.heightPixels
+        var hasBottomComposer = false
+        var hasConversationTitle = false
+        var hasBubbleLikeText = false
+        val stack = ArrayDeque<AccessibilityNodeInfo>()
+        stack.addLast(root)
+        var visited = 0
+        while (stack.isNotEmpty() && visited < 5000) {
+            visited++
+            val node = stack.removeLast()
+            if (node.packageName?.toString() != packageName) {
+                val bounds = Rect()
+                runCatching { node.getBoundsInScreen(bounds) }
+                val cls = node.className?.toString().orEmpty()
+                val value = node.text?.toString()?.trim().orEmpty()
+                val editable = node.isEditable || cls.contains("EditText", true)
+                if (editable && bounds.height() > 0 && bounds.top > height * 0.62f)
+                    hasBottomComposer = true
+                if (value.length in 2..24 && !isUiChrome(value) && bounds.height() > 0 &&
+                    bounds.top < height * 0.14f && bounds.width() < width * 0.8f)
+                    hasConversationTitle = true
+                if (!editable && !node.isClickable && value.length in 2..500 &&
+                    bounds.top >= height * 0.14f && bounds.bottom <= height * 0.82f &&
+                    bounds.width() < width * 0.92f)
+                    hasBubbleLikeText = true
+            }
+            for (i in 0 until node.childCount) node.getChild(i)?.let { stack.addLast(it) }
+        }
+        return WeChatChatWindowDetector.classify(
+            WeChatChatWindowDetector.Signals(hasBottomComposer, hasConversationTitle, hasBubbleLikeText)
+        )
+    }
     private fun isSupportedChatApp(packageName: String): Boolean =
         ChatAppAdapter.resolve(packageName) != null
 
