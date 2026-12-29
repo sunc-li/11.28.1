@@ -134,6 +134,32 @@ class ScreenReaderService : AccessibilityService() {
             sourcePackage.contains("keyboard", true) ||
             sourcePackage == "com.android.systemui") return
 
+        // Only capture the explicitly supported chat apps. Do not collect unrelated screens.
+        if (ChatAppAdapter.resolve(sourcePackage) == null) {
+            if (sourcePackage != lastSourcePackage) {
+                lastSourcePackage = sourcePackage
+                lastSnapshot = ""
+                lastDraft = ""
+                lastFocusState = false
+                lastComposeActive = false
+                analysisGeneration++
+                idleGeneration++
+                analysisJob?.cancel()
+                idleJob?.cancel()
+                mainHandler.removeCallbacks(idleCheck)
+                prefs.edit()
+                    .putString("latest_text", "")
+                    .putString("latest_analysis", "")
+                    .putString("contact_display_name", "")
+                    .putString("last_incoming_message", "")
+                    .putString("source_package", sourcePackage)
+                    .putBoolean("compose_active", false)
+                    .putString("capture_state", "当前应用暂未适配：仅读取已支持的聊天应用")
+                    .apply()
+            }
+            return
+        }
+
         if (sourcePackage != lastSourcePackage) {
             lastSourcePackage = sourcePackage
             lastSnapshot = ""
@@ -386,16 +412,8 @@ class ScreenReaderService : AccessibilityService() {
         return unique to contact
     }
 
-    private fun isSupportedChatApp(packageName: String): Boolean {
-        val supported = setOf(
-            "com.tencent.mm", "com.tencent.mobileqq", "com.tencent.tim",
-            "com.whatsapp", "org.telegram.messenger", "jp.naver.line.android",
-            "com.facebook.orca", "com.instagram.android", "com.discord",
-            "com.kakao.talk", "org.thoughtcrime.securesms", "com.twitter.android",
-            "com.x.android"
-        )
-        return packageName in supported
-    }
+    private fun isSupportedChatApp(packageName: String): Boolean =
+        ChatAppAdapter.resolve(packageName) != null
 
     private fun isUiChrome(value: String): Boolean {
         val v = value.trim()
