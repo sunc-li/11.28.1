@@ -10,9 +10,10 @@ data class PersonalMemory(
 )
 
 object PersonalMemoryRecall {
-    val categories = listOf("成长经历", "感情观", "价值观", "表达习惯", "兴趣与生活", "压力与沟通", "其他")
+    val categories = listOf("成长经历", "感情观", "价值观", "表达习惯", "兴趣与生活", "压力与沟通", "当下状态", "其他")
 
     fun inferCategory(text: String): String = when {
+        listOf("刚睡醒", "刚醒", "今天心情", "此刻", "现在的状态", "工作状态").any { it in text } -> "当下状态"
         listOf("小时候", "童年", "父母", "家庭", "上学", "长大").any { it in text } -> "成长经历"
         listOf("紧张", "着急", "脑子", "压力", "争吵", "冷淡", "不知怎么").any { it in text } -> "压力与沟通"
         listOf("感情", "恋爱", "喜欢", "伴侣", "分手").any { it in text } -> "感情观"
@@ -32,7 +33,7 @@ object PersonalMemoryRecall {
         if (limit <= 0) return ""
         val queryGrams = grams(query.takeLast(1800))
         val category = inferCategory(query)
-        val ranked = memories.filter { it.usableInSuggestions && it.text.isNotBlank() }
+        val ranked = memories.filter { it.usableInSuggestions && it.text.isNotBlank() && it.category != "当下状态" }
             .map { memory ->
                 val matches = grams(memory.text).intersect(queryGrams).size
                 val stable = memory.category in listOf("价值观", "表达习惯", "压力与沟通")
@@ -57,6 +58,7 @@ object PersonalMemoryRecall {
         "表达习惯" -> "平时遇到你很在乎的人，你想用什么语气表达？"
         "兴趣与生活" -> "这件事对你来说最有意思或最重要的地方是什么？"
         "压力与沟通" -> "当你着急却说不出口时，你其实最想让对方知道什么？"
+        "当下状态" -> "这种感受只是在今天出现，还是在某些情境下经常发生？"
         else -> "这件事后来怎样影响了你的选择或跟人的相处？"
     }
 }

@@ -305,6 +305,7 @@ private fun GrokSocialApp(requestScreenCapture: Boolean = false) {
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Text("Grok Social", style = MaterialTheme.typography.headlineMedium)
+                ThinkingCloud(thinking = runtimeSnapshot.status == LocalModelRuntime.Status.GENERATING || runtimeSnapshot.status == LocalModelRuntime.Status.LOADING, label = runtimeSnapshot.message)
                 Text("悬浮式实时聊天分析助手", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
                     listOf("home" to "首页", "floating" to "悬浮", "cloud" to "DeepSeek").forEach { item ->
@@ -327,6 +328,7 @@ private fun GrokSocialApp(requestScreenCapture: Boolean = false) {
                                 Button(onClick = { selectedSection = "floating" }, modifier = Modifier.fillMaxWidth()) { Text("悬浮助手与权限设置") }
                                 Button(onClick = { selectedSection = "cloud" }, modifier = Modifier.fillMaxWidth()) { Text("DeepSeek 模型与费用控制") }
                                 Button(onClick = { context.startActivity(Intent(context, PersonalAgentActivity::class.java)) }, modifier = Modifier.fillMaxWidth()) { Text("我的智能体 · 长期记忆") }
+                                 OutlinedButton(onClick = { context.startActivity(Intent(context, PersonalAgentActivity::class.java).putExtra("practice", true)) }, modifier = Modifier.fillMaxWidth()) { Text("情感沟通陪练") }
                                  Button(onClick = { selectedSection = "profile" }, modifier = Modifier.fillMaxWidth()) { Text("人设、联系人档案与军师对话") }
                                 Button(onClick = { selectedSection = "status" }, modifier = Modifier.fillMaxWidth()) { Text("识别状态与本机内容") }
                             }

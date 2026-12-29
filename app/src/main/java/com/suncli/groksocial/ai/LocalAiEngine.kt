@@ -115,7 +115,7 @@ object LocalAiEngine {
                 appendLine("最近对话（未知不是对方）：")
                 appendLine(CoachReplyContract.recentChat(chatContext, if (light) 360 else 1350))
                 appendLine("最后一句由对方发出：${chronologicalLatest.text.takeLast(if (light) 100 else 240)}")
-                appendLine("给出简洁、自然的建议，话题具体；个人事实未知就提供明确备选，不替用户决定。")
+                appendLine("给出简洁、自然的建议，话题具体；先理解情绪和需要，表达真实感受及边界；个人事实未知就提供明确备选，不替用户决定。")
                 appendLine("严格格式：局势判断：一句；节奏建议：一句；首选回复：一句；轻松备选：可选；直接备选：可选；一句话拆解：一句。不要输出长分析或标题之外的说明。")
             }
             try {
@@ -152,6 +152,7 @@ object LocalAiEngine {
         }
 
         val recent = others.takeLast(5)
+        val scene = CommunicationCoach.detect(latest)
         val kind = intent(latest)
         val boundary = explicitBoundary
         val early = profile.warmthScore < 30 ||
@@ -178,6 +179,15 @@ object LocalAiEngine {
                 best = "明白，我尊重你的意思，先不打扰了。"
                 playful = ""; direct = ""
                 reason = "及时收住比任何话术都重要。"
+            }
+            scene != CommunicationCoach.Scene.GENERAL -> {
+                val guidance = CommunicationCoach.advice(scene)
+                assessment = guidance.assessment
+                rhythm = guidance.rhythm
+                best = guidance.reply
+                playful = ""
+                direct = guidance.alternative
+                reason = guidance.explanation
             }
             kind == Intent.DISTRESSED -> {
                 assessment = "对方正在表达负面情绪，当前更需要被听见，而不是被调情或说教。"
@@ -323,7 +333,7 @@ object LocalAiEngine {
                     "风格：${profile.personaStyle.take(45)}；关系阶段：${profile.relationStage.take(30)}\n" +
                     "本人允许用于建议的记忆：$personal（只用来理解本人，不主动披露）\n" +
                     "当前可确认对话：\n$current\n" +
-                    "先给具体建议，再给一句可发送的口语。如果没识别到聊天内容就明确说明。"
+                    "先区分事实、感受和未知动机；给具体建议，再给一句按真实情况修改的口语；不确定就追问，不替用户承诺或花钱。"
                 val answer = kotlinx.coroutines.withTimeoutOrNull(25_000L) {
                     LocalModelRuntime.generate(prompt, "coach:${System.nanoTime()}")
                 }?.trim().orEmpty()
@@ -332,7 +342,11 @@ object LocalAiEngine {
                 throw cancelled
             } catch (_: Exception) { /* rule fallback remains available */ }
         }
-        if (current.isBlank()) return "我还没读到当前聊天内容。先打开目标聊天页，让悬浮助手识别，再来问我怎么回复。"
+        if (current.isBlank()) {
+            val scene = CommunicationCoach.detect(question)
+            if (scene != CommunicationCoach.Scene.GENERAL) return CommunicationCoach.practiceFallback(question)
+            return "我还没读到当前聊天内容。先打开目标聊天页，让悬浮助手识别，或从首页进入沟通练习，讲讲具体情况。"
+        }
         val analysis = analyze(context, chatContext, useModel = false)
         val replies = CoachReplyContract.replyOptions(analysis)
         val rhythm = analysis.lineSequence().firstOrNull { it.startsWith("节奏建议：") }?.substringAfter("：").orEmpty()

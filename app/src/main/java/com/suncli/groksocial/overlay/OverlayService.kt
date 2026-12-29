@@ -26,6 +26,9 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.core.app.NotificationCompat
 import com.suncli.groksocial.accessibility.ScreenReaderService
+import com.suncli.groksocial.accessibility.AnalysisState
+import com.suncli.groksocial.ai.LocalModelRuntime
+import com.suncli.groksocial.CloudMascotView
 import com.suncli.groksocial.ai.RelationshipProfile
 import com.suncli.groksocial.ai.CoachReplyContract
 import kotlin.math.abs
@@ -43,6 +46,8 @@ class OverlayService : Service() {
     private val handler = Handler(Looper.getMainLooper())
     private var lastRenderedSuggestions = ""
     private var screenRecognitionButton: Button? = null
+    private var mascot: CloudMascotView? = null
+    private var collapseButtonView: Button? = null
 
     private val refresh = object : Runnable {
         override fun run() {
@@ -70,6 +75,11 @@ class OverlayService : Service() {
             val composeActive = prefs.getBoolean("compose_active", false)
             val analysisStartedAt = prefs.getLong("analysis_started_at", 0L)
             val analysisAge = if (analysisStartedAt > 0L) System.currentTimeMillis() - analysisStartedAt else 0L
+            val state = prefs.getString("analysis_state", AnalysisState.IDLE)
+            val actualAnalysis = analysisStartedAt > 0L && analysisAge in 0L..60_000L &&
+                (state == AnalysisState.LOCAL_RUNNING || state == AnalysisState.CLOUD_PENDING ||
+                    (state == AnalysisState.LOCAL_READY && LocalModelRuntime.state.value.status == LocalModelRuntime.Status.GENERATING))
+            mascot?.thinking = actualAnalysis
             val text = when {
                 analysis.isNotBlank() -> analysis
                 !prefs.getString("latest_text", null).isNullOrBlank() && !composeActive ->
@@ -128,6 +138,8 @@ class OverlayService : Service() {
             setTextColor(0xFFFFFFFF.toInt())
             setPadding(dp(4), 0, dp(4), 0)
         }
+        mascot = CloudMascotView(this)
+        header.addView(mascot, LinearLayout.LayoutParams(dp(30), dp(30)))
         header.addView(title, LinearLayout.LayoutParams(0, dp(38), 1f))
         val correctionButton = Button(this).apply {
             text = "纠正归属"; textSize = 10f; minWidth = dp(62); setPadding(0, 0, 0, 0)
@@ -208,6 +220,7 @@ class OverlayService : Service() {
             text = "×"; textSize = 18f; minWidth = dp(38); setPadding(0, 0, 0, 0)
             setOnClickListener { stopSelf() }
         }
+        collapseButtonView = collapseButton
         header.addView(collapseButton, LinearLayout.LayoutParams(dp(48), dp(36)))
         header.addView(close, LinearLayout.LayoutParams(dp(38), dp(36)))
         root.addView(header)
@@ -349,12 +362,8 @@ class OverlayService : Service() {
                 runCatching { windowManager?.updateViewLayout(view, lp) }
             }
         }
-        panel?.let { root ->
-            val header = root.getChildAt(0) as? LinearLayout
-            val button = header?.getChildAt(3) as? Button
-            button?.text = if (value) "展开" else "收起"
-            button?.setOnClickListener { setCollapsed(!collapsed) }
-        }
+        collapseButtonView?.text = if (value) "展开" else "收起"
+        collapseButtonView?.setOnClickListener { setCollapsed(!collapsed) }
     }
 
     private fun renderSuggestions(raw: String, inputFocused: Boolean, titleText: String) {
@@ -430,7 +439,7 @@ class OverlayService : Service() {
     override fun onDestroy() {
         handler.removeCallbacks(refresh)
         panel?.let { view -> runCatching { windowManager?.removeView(view) } }
-        panel = null; content = null; body = null; suggestions = null; screenRecognitionButton = null; params = null; windowManager = null
+        panel = null; content = null; body = null; suggestions = null; screenRecognitionButton = null; mascot = null; collapseButtonView = null; params = null; windowManager = null
         getSharedPreferences("local_screen_context", MODE_PRIVATE).edit()
             .putString("overlay_state", "stopped").apply()
         stopForeground(STOP_FOREGROUND_REMOVE)
