@@ -309,6 +309,9 @@ class ScreenReaderService : AccessibilityService() {
                 snapshot,
                 "[补充OCR文字]",
                 prefs.getString("latest_ocr_text", "").orEmpty()
+                    .lineSequence()
+                    .filter { it.isNotBlank() && !isAssistantOverlayText(it) }
+                    .joinToString("\n")
             ).filter { it.isNotBlank() }.joinToString("\n").takeLast(9000)
 
             // Always put a local answer on screen first. A slow or failed cloud request
