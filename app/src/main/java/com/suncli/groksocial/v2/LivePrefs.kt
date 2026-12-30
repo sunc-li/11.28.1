@@ -70,6 +70,22 @@ object Cards {
         if(action=="复制" && reply.length<17)a.put("short",a.optInt("short")+1)
         save(c,a)
     }
+    fun cache(c:Context)=c.getSharedPreferences("lianyu_window_cache",0)
+    fun prune(c:Context){
+        val p=cache(c)
+        val retention=db(c).getInt("days",0)
+        if(retention==0){if(p.all.isNotEmpty())p.edit().clear().apply();return}
+        val cutoff=System.currentTimeMillis()-retention*86400000L
+        p.all.filterKeys{it.startsWith("time.")}.forEach{(key,at)->
+            if((at as? Long ?:0L)<cutoff) p.edit().remove(key).remove(key.substringAfter("time.")).apply()
+        }
+    }
+    fun remember(c:Context,s:ConversationSnapshot){
+        if(s.person.isBlank()||s.person!=bound||db(c).getInt("days",0)==0)return
+        val p=cache(c)
+        val raw=s.rows.takeLast(12).joinToString("\n")
+        if(raw!=p.getString(s.person,null))p.edit().putString(s.person,raw).putLong("time."+s.person,System.currentTimeMillis()).apply()
+    }
     fun diagnostic(c:Context):String {
         val p=c.livePrefs()
         return listOf("恋语 2.0 · 诊断（不含聊天原文）","无障碍连接 "+com.suncli.groksocial.accessibility.ScreenReaderService.isConnected(),

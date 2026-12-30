@@ -130,6 +130,11 @@ class ScreenReaderService : AccessibilityService() {
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null) return
+        if(event.eventType==AccessibilityEvent.TYPE_VIEW_SCROLLED && event.packageName?.toString()!=packageName && !ScreenCaptureGate.historyPaused && ScreenCaptureGate.allowsAnalysis() && event.fromIndex>=0 && event.toIndex>=0 && event.itemCount>0 && event.toIndex<event.itemCount-1 && event.packageName?.toString()==lastSourcePackage){
+            ScreenCaptureGate.pauseForHistory()
+            clearCapture(livePrefs(),"正在浏览旧消息，回到底部后点恢复")
+            return
+        }
         val sourcePackage = event.packageName?.toString().orEmpty()
         if (sourcePackage.isBlank() || sourcePackage == packageName ||
             sourcePackage.contains("inputmethod", true) ||
@@ -155,6 +160,8 @@ class ScreenReaderService : AccessibilityService() {
 
     private fun clearCapture(prefs: android.content.SharedPreferences, reason: String) {
         Cards.switchTo("")
+        prefs.edit().putInt("nodeCount",0).putInt("messageCount",0).putInt("unknownCount",0)
+            .putString("analysis_state",AnalysisState.IDLE).putString("latest_playback_text","").apply()
         ChatHistoryStore.stop()
         ocrScope = null
         activeImageRegion = null
@@ -224,6 +231,7 @@ class ScreenReaderService : AccessibilityService() {
 
         // Only capture the explicitly supported chat apps. Do not collect unrelated screens.
         if (ChatAppAdapter.resolve(sourcePackage) == null) {
+            if(Cards.session.isNotEmpty())clearCapture(prefs,"已退出聊天页面")
             Cards.switchTo("")
             ChatHistoryStore.stop()
             ocrScope = null
@@ -319,7 +327,7 @@ class ScreenReaderService : AccessibilityService() {
 
         val (visibleLines, contactName) = collectChatLines(root, prefs, uiState.composerTop)
         val chatLines = if (weChat?.ocrOnly == true) emptyList() else visibleLines
-        val historyScope = ChatHistoryStore.Scope(sourcePackage, contactName)
+        val historyScope = ChatHistoryStore.Scope(sourcePackage, Cards.bound)
         ChatHistoryStore.stopIfDifferent(historyScope)
         val identity = "$sourcePackage/${root.windowId}/$contactName"
         val oldScope = ocrScope
@@ -506,6 +514,7 @@ class ScreenReaderService : AccessibilityService() {
                 it.startsWith("[聊天应用包名] ") || it.startsWith("[当前聊天对象] ")
             }.take(2).joinToString("\n")
             val snap = ConversationSnapshot.from(mergedSnapshot, Cards.bound, generation)
+            Cards.remember(this@ScreenReaderService,snap)
             val card=Cards.current(this@ScreenReaderService)
             val name=prefs.getString("contact_display_name","").orEmpty()
             val opt=Cards.options(this@ScreenReaderService,card,Guidance.group(name))
@@ -642,7 +651,7 @@ class ScreenReaderService : AccessibilityService() {
                             timeLabels.add(timeBounds.top to value)
                     }
                 }
-                if (value.isNotBlank() && !timestampNode && !looksSensitive(value) && !isUiChrome(value) && !isAssistantOverlayText(value)) {
+                if (value.isNotBlank() && !timestampNode && (!looksSensitive(value) || (value.contains("验证码") && value.none{it.isDigit()} && value.length<40)) && !isUiChrome(value) && !isAssistantOverlayText(value)) {
                     val bounds = Rect()
                     runCatching { node.getBoundsInScreen(bounds) }
                     if (bounds.width() > 0 && bounds.height() > 0) {
@@ -724,7 +733,7 @@ class ScreenReaderService : AccessibilityService() {
         val corrected = unique.map { rawLine ->
             val line = rawLine.copy(attribution = MessageAttribution.withAvatar(rawLine.attribution,
                 rawLine.left, rawLine.right, rawLine.top, rawLine.bottom, width, avatars))
-            val correction = prefs.getString(MessageAttribution.correctionKey(root.packageName?.toString().orEmpty(), contact, normalizeChatText(line.text)), "").orEmpty()
+            val correction = prefs.getString(MessageAttribution.correctionKey(root.packageName?.toString().orEmpty(), Cards.bound.ifBlank{contact}, normalizeChatText(line.text)), "").orEmpty()
             val sender = when (correction) {
                 "ME" -> MessageAttribution.Sender.ME
                 "OTHER" -> MessageAttribution.Sender.OTHER
@@ -1052,7 +1061,7 @@ class ScreenReaderService : AccessibilityService() {
                 if (service.destroyed || !ScreenCaptureGate.canRead() || !ScreenCaptureGate.historyPaused) return@post
                 val prefs = service.livePrefs()
                 if (!prefs.getBoolean("manual_screen_recognition", false)) return@post
-                val target = ChatHistoryStore.Scope(scope.sourcePackage, scope.contact)
+                val target = ChatHistoryStore.Scope(scope.sourcePackage, Cards.bound)
                 if (ChatHistoryStore.active() != target) return@post
                 service.safeCaptureActiveWindow()
                 if (ChatHistoryStore.active() != target ||
@@ -1074,7 +1083,7 @@ class ScreenReaderService : AccessibilityService() {
                 val previous = prefs.getString("latest_ocr_text", "").orEmpty()
                 val text = rawText.lines().joinToString("\n") { row ->
                     val body = row.substringAfter("：","")
-                    val key = MessageAttribution.correctionKey(scope.sourcePackage, scope.contact, service.normalizeChatText(body))
+                    val key = MessageAttribution.correctionKey(scope.sourcePackage, Cards.bound.ifBlank{scope.contact}, service.normalizeChatText(body))
                     if (body.isBlank() || service.isAssistantOverlayText(body) || service.looksSensitive(body)) ""
                     else when (prefs.getString(key,"")) {
                         "OTHER" -> "对方：$body"

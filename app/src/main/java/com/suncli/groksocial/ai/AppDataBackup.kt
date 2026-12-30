@@ -8,7 +8,7 @@ import org.json.JSONObject
 object AppDataBackupPolicy {
     /** Never archive provider secrets, transient screens, overlays, permissions or microphone state. */
     val stores=setOf("personal_agent_memory_v1","relationship_profile","relationship_journal",
-        "relationship_discussion_progress","visible_chat_history_v1","grok_knowledge_library")
+        "relationship_discussion_progress","visible_chat_history_v1","grok_knowledge_library","lianyu_v2")
     fun permitted(name:String)=name in stores
     fun conflict(present:Any?, incoming:Any):Boolean=present!=null&&present!=incoming
 }
@@ -41,7 +41,7 @@ object AppDataBackup {
         val stores=JSONObject()
         AppDataBackupPolicy.stores.sorted().forEach { name ->
             val values=JSONObject()
-            prefs(context,name).all.forEach{(key,value)->if(value!=null)values.put(key,encoded(value))}
+            prefs(context,name).all.forEach{(key,value)->if(value!=null && (name!="lianyu_v2" || key.startsWith("card.")))values.put(key,encoded(value))}
             stores.put(name,values)
         }
         val root=JSONObject().put("format","grok-full-data-v1").put("stores",stores)
@@ -59,7 +59,13 @@ object AppDataBackup {
             val map=mutableMapOf<String,Any>()
             for(key in source.keys()){
                 require(key.length in 1..300){"资料键无效"}
-                map[key]=decoded(source.getJSONObject(key))
+                val value=decoded(source.getJSONObject(key))
+                if(name=="lianyu_v2"){
+                    require(key.startsWith("card.") && value is String)
+                    val card=JSONObject(value)
+                    require(key=="card."+card.getString("id") && card.optInt("stage") in 0..4 && card.optInt("limit",2) in 0..2)
+                }
+                map[key]=value
             }
             values[name]=map
         }

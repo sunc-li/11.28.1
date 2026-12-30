@@ -40,6 +40,7 @@ class StudioActivity:Activity() {
         if(intent.hasExtra("single"))practice() else if(intent.getBooleanExtra("new",false)) edit(JSONObject().put("name",intent.getStringExtra("name")).put("platform",intent.getStringExtra("platform"))) else home()
     }
     private fun home(){
+        Cards.prune(this)
         page("恋语工作台")
         label("今日 · "+Cards.mood(this)+"　/　"+Guidance.levels[db.getInt("scale",1)]+"　/　"+Cards.all(this).size+" 位联系人")
         btn("粘贴聊天 · 离线回复 / 练习"){practice()}
@@ -66,14 +67,15 @@ class StudioActivity:Activity() {
         val compact=toggle("极简悬浮窗 · 只看首选",db.getBoolean("compact",false))
         val cloud=toggle("允许 DeepSeek 附带关系阶段和风格摘要",db.getBoolean("share",false))
         label("云端另需首页开启。默认仅发送最近 12 条消息，不含标题。风险、拒绝与亲密专用建议留在本机。")
+        val cacheDays=choice("已绑定对象的最近 12 条消息缓存",listOf("不缓存","7 天","30 天"),listOf(0,7,30).indexOf(db.getInt("days",0)))
         val cap=choice("每天最多自动请求次数",listOf("0","5","10","20","50"),listOf(0,5,10,20,50).indexOf(db.getInt("cap",10)))
         btn("保存偏好"){
-            db.edit().putString("mood"+Cards.day(),moods[mood.selectedItemPosition]).putInt("scale",scale.selectedItemPosition)
+            db.edit().putInt("days",listOf(0,7,30)[cacheDays.selectedItemPosition]).putString("mood"+Cards.day(),moods[mood.selectedItemPosition]).putInt("scale",scale.selectedItemPosition)
                 .putBoolean("intimacy",intimacy.isChecked).putBoolean("risk",risk.isChecked).putBoolean("compact",compact.isChecked)
                 .putBoolean("share",cloud.isChecked).putInt("cap",listOf(0,5,10,20,50)[cap.selectedItemPosition]).apply()
             home()
         }
-        label("实时文本只在内存使用。你主动整理的历史与资料另存。清除应用数据不会删除已导出的外部文件。")
+        label("实时文本默认只在内存使用，开启缓存后按对象保存最近窗口，打开工作台清理过期项。你主动整理的历史与资料另存。清除应用数据不会删除已导出的外部文件。")
         btn("清空全部应用数据…"){
             AlertDialog.Builder(this).setMessage("将删除全部资料、密钥、设置和已导入的模型，并退出应用。无法撤销。")
                 .setNegativeButton("取消",null).setPositiveButton("删除全部"){_,_->(getSystemService(ACTIVITY_SERVICE) as ActivityManager).clearApplicationUserData()}.show()
@@ -113,8 +115,15 @@ class StudioActivity:Activity() {
         label("复盘 · 复制 "+a.optInt("复制")+" 次 / 标记有帮助 "+a.optInt("有帮助")+" 次。复制不代表已发送。")
         label(a.optString("timeline").ifBlank{"暂无时间线"})
         if(a.has("id")){
+            Cards.prune(this)
+            val cached=Cards.cache(this).getString(a.getString("id"),"").orEmpty()
+            if(cached.isNotEmpty())label("上次缓存（仅复盘）\n"+cached)
+
             btn("复制资料摘要"){copy(listOf(a.optString("name"),Guidance.stages[a.optInt("stage")],a.optString("interests"),a.optString("style"),a.optString("summary"),a.optString("timeline")).joinToString("\n"))}
             btn("删除此卡和时间线…"){AlertDialog.Builder(this).setMessage("删除此资料卡、反馈和时间线？旧版手动整理的历史需在历史页另删。").setNegativeButton("取消",null).setPositiveButton("删除"){_,_->
+                val id=a.getString("id")
+                Cards.cache(this).edit().remove(id).remove("time."+id).apply()
+                ChatHistoryStore.clear(this,ChatHistoryStore.Scope(a.optString("platform"),id))
                 db.edit().remove("card."+a.getString("id")).apply();Cards.bind("");home()
             }.show()}
         }
@@ -145,6 +154,11 @@ class StudioActivity:Activity() {
                 result.text=raw+when{own.isBlank()->"";own.length>60->"\n草稿偏长，可以只留最重要的一件事。";own.count{it=='？'||it=='?'}>1->"\n有多个问题，留一个更容易接。";else->"\n草稿简短，再核对是否回应了对方最后一句。"}
             }
         }
+        input.addTextChangedListener(object:android.text.TextWatcher{
+            override fun beforeTextChanged(s:CharSequence?,start:Int,count:Int,after:Int){}
+            override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int){option="";result.text=""}
+            override fun afterTextChanged(s:android.text.Editable?){}
+        })
         btn("复制首选"){if(option.isNotBlank())copy(option) else toast("暂无可复制建议")}
         add(result)
         if(captured!=null)body.getChildAt(analyzeIndex).performClick()

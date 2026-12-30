@@ -33,6 +33,18 @@ class CaptureRegressionInstrumentation : Instrumentation() {
             ScreenReaderService.requestCapture()
         }
         try {
+            val a=org.json.JSONObject().put("name","同名").put("platform","com.tencent.mm").put("summary","onlyA")
+            val b=org.json.JSONObject().put("name","同名").put("platform","com.tencent.mm").put("summary","onlyB")
+            Cards.save(context,a)
+            Cards.save(context,b)
+            check(a.getString("id")!=b.getString("id"))
+            Cards.bind(a.getString("id"))
+            check(Cards.current(context).getString("summary")=="onlyA")
+            Cards.bind(b.getString("id"))
+            check(Cards.current(context).getString("summary")=="onlyB")
+            Cards.bind("")
+            Cards.db(context).edit().clear().commit()
+            check(Cards.all(context).isEmpty())
             await("accessibility service never connected") { ScreenReaderService.isConnected() }
             ScreenCaptureGate.enable()
             ScreenCaptureGate.setExpanded(true)
@@ -82,7 +94,7 @@ class CaptureRegressionInstrumentation : Instrumentation() {
             await("manual stop did not clear captured text") {
                 prefs.getString("latest_text", "").isNullOrBlank()
             }
-            result.putString("stream", "\nCAPTURE_REGRESSION_PASS: unanchored lower OCR row, local reply options, normal chat, one-character contact, search rejection, hidden composer, manual stop\n")
+            result.putString("stream", "\nCAPTURE_REGRESSION_PASS: same-name card isolation, memory-only live text, stale action rejection, unanchored lower OCR row, local reply options, normal chat, one-character contact, search rejection, hidden composer, manual stop\n")
             finish(Activity.RESULT_OK, result)
         } catch (t: Throwable) {
             result.putString("stream", "\nCAPTURE_REGRESSION_FAIL: " + t.message + "\n")

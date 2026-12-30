@@ -271,7 +271,7 @@ class OverlayService : Service() {
                 } else {
                     val pkg = prefs.getString("source_package","").orEmpty()
                     val contact = prefs.getString("contact_display_name","").orEmpty()
-                    val key = com.suncli.groksocial.accessibility.MessageAttribution.correctionKey(pkg, contact, message)
+                    val key = com.suncli.groksocial.accessibility.MessageAttribution.correctionKey(pkg, Cards.bound.ifBlank{contact}, message)
                     val dialog = AlertDialog.Builder(this@OverlayService)
                         .setTitle("这条消息是谁发送的？")
                         .setItems(arrayOf("对方发送", "我发送", "无法确定")) { _, which ->
@@ -352,7 +352,7 @@ class OverlayService : Service() {
                 val launch = Intent(this@OverlayService, com.suncli.groksocial.RelationshipCoachActivity::class.java)
                     .putExtra(com.suncli.groksocial.RelationshipCoachActivity.EXTRA_CURRENT_CHAT, true)
                     .putExtra(com.suncli.groksocial.RelationshipCoachActivity.EXTRA_CONTACT,
-                        prefs.getString("contact_display_name", "").orEmpty())
+                        Cards.bound)
                     .putExtra(com.suncli.groksocial.RelationshipCoachActivity.EXTRA_SNAPSHOT,
                         prefs.getString("latest_text", "").orEmpty().take(12000))
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -434,9 +434,9 @@ class OverlayService : Service() {
                     return@setOnClickListener
                 }
                 val source = p.getString("source_package","").orEmpty()
-                val contact = p.getString("contact_display_name","").orEmpty()
+                val contact = Cards.bound
                 if (!ScreenCaptureGate.enabled || source.isBlank() || contact.isBlank() || (p.getInt("accessibility_message_candidates",0) <= 0 && p.getInt("ocr_message_candidates",0) <= 0)) {
-                    Toast.makeText(this@OverlayService, "先开启聊天识别并确认当前联系人", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this@OverlayService, "先开启识别并点「绑定」选择资料卡", Toast.LENGTH_SHORT).show()
                     return@setOnClickListener
                 }
                 val scope = ChatHistoryStore.Scope(source,contact)
@@ -564,8 +564,9 @@ class OverlayService : Service() {
 
         val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY else WindowManager.LayoutParams.TYPE_PHONE
-        val initialWidth = (screenWidth * 0.88f).toInt().coerceAtMost(screenWidth - dp(16))
-        val initialHeight = dp(440).coerceAtMost((screenHeight * 0.55f).toInt())
+        val layoutPrefs=Cards.db(this)
+        val initialWidth = layoutPrefs.getInt("width",(screenWidth * 0.88f).toInt()).coerceIn(minOf(dp(240),screenWidth-dp(16)),screenWidth-dp(16))
+        val initialHeight = layoutPrefs.getInt("height",dp(440).coerceAtMost((screenHeight*0.55f).toInt())).coerceIn(minOf(dp(310),screenHeight*3/4),screenHeight*3/4)
         expandedHeight = initialHeight
         val lp = WindowManager.LayoutParams(
             initialWidth, initialHeight, type,
@@ -577,7 +578,7 @@ class OverlayService : Service() {
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-            x = 0; y = dp(24)
+            x = layoutPrefs.getInt("x",0).coerceIn(-(screenWidth-initialWidth)/2,(screenWidth-initialWidth)/2); y = layoutPrefs.getInt("y",dp(24)).coerceIn(0,screenHeight-initialHeight)
         }
         params = lp
         panel = root
@@ -612,7 +613,10 @@ class OverlayService : Service() {
                         runCatching { panel?.let { windowManager?.updateViewLayout(it, lp) } }
                         return true
                     }
-                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> return true
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                        if(!collapsed) Cards.db(this@OverlayService).edit().putInt("x",lp.x).putInt("y",lp.y).putInt("width",lp.width).putInt("height",lp.height).apply()
+                        return true
+                    }
                 }
                 return false
             }
@@ -627,14 +631,17 @@ class OverlayService : Service() {
                 when (event.action) {
                     MotionEvent.ACTION_DOWN -> { downX = event.rawX; downY = event.rawY; startW = lp.width; startH = lp.height; return true }
                     MotionEvent.ACTION_MOVE -> {
-                        val minW = (220 * density).toInt()
-                        val minH = (300 * density).toInt()
+                        val minW = minOf((240 * density).toInt(),screenWidth-(16*density).toInt())
+                        val minH = minOf((310 * density).toInt(),(screenHeight*0.72f).toInt())
                         lp.width = (startW + (event.rawX - downX).toInt()).coerceIn(minW, screenWidth - (16 * density).toInt())
                         lp.height = (startH + (event.rawY - downY).toInt()).coerceIn(minH, (screenHeight * 0.72f).toInt())
                         runCatching { panel?.let { windowManager?.updateViewLayout(it, lp) } }
                         return true
                     }
-                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> return true
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                        if(!collapsed) Cards.db(this@OverlayService).edit().putInt("x",lp.x).putInt("y",lp.y).putInt("width",lp.width).putInt("height",lp.height).apply()
+                        return true
+                    }
                 }
                 return false
             }
