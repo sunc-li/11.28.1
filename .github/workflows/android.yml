@@ -201,5 +201,19 @@ jobs:
           adb install -r "$TEST_APK"
           adb shell settings put secure enabled_accessibility_services com.suncli.groksocial/com.suncli.groksocial.accessibility.ScreenReaderService
           adb shell settings put secure accessibility_enabled 1
-          adb shell am instrument -w -r com.suncli.groksocial.test/com.suncli.groksocial.accessibility.CaptureRegressionInstrumentation | tee "$FIX/capture-result.log"
+          # am instrument can force-stop the target and reset its service binding.
+          # Re-enable the explicitly test-authorized service after the test starts.
+          adb shell am instrument -w -r com.suncli.groksocial.test/com.suncli.groksocial.accessibility.CaptureRegressionInstrumentation > "$FIX/capture-result.log" 2>&1 &
+          TEST_PID=$!
+          sleep 4
+          adb shell settings put secure enabled_accessibility_services ""
+          sleep 1
+          adb shell settings put secure enabled_accessibility_services com.suncli.groksocial/com.suncli.groksocial.accessibility.ScreenReaderService
+          adb shell settings put secure accessibility_enabled 1
+          adb shell settings get secure enabled_accessibility_services
+          adb shell dumpsys accessibility | grep -E "GrokSocial|groksocial|Bound services|Enabled services|Binding services" || true
+          wait "$TEST_PID" || true
+          cat "$FIX/capture-result.log"
+          adb shell dumpsys accessibility | grep -E "GrokSocial|groksocial|Bound services|Enabled services|Binding services" || true
+          adb logcat -d -s AndroidRuntime:E AccessibilityManagerService:W GrokSocial:W || true
           grep -F "CAPTURE_REGRESSION_PASS" "$FIX/capture-result.log"
