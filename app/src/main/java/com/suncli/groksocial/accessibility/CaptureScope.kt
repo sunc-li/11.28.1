@@ -6,7 +6,8 @@ data class CaptureScope(
     val windowId: Int,
     val contact: String,
     val base: String,
-    val composerTop: Int
+    val composerTop: Int,
+    val lastBubbleBottom: Int = 0
 ) {
     companion object {
         fun accepts(frameScope: CaptureScope, currentScope: CaptureScope?, frameAt: Long, now: Long): Boolean =

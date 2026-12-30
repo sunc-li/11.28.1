@@ -39,6 +39,9 @@ class ScreenReaderService : AccessibilityService() {
     private val mainHandler = Handler(Looper.getMainLooper())
     private var analysisJob: Job? = null
     private var idleJob: Job? = null
+    private var emptyOcrScope: CaptureScope? = null
+    private var emptyFrameScope: CaptureScope? = null
+    private var emptyFrameAt = 0L
     private var lastSnapshot = ""
     private var lastSourcePackage = ""
     private var lastDraft = ""
@@ -139,10 +142,11 @@ class ScreenReaderService : AccessibilityService() {
             captureActiveWindow(eventPackage)
         } catch (error: Exception) {
             Log.e("GrokSocial", "Accessibility capture failed", error)
+            clearCapture(getSharedPreferences("local_screen_context", MODE_PRIVATE), "读取异常，已清除旧会话")
             getSharedPreferences("local_screen_context", MODE_PRIVATE).edit()
                 .putBoolean("compose_active", false)
                 .putLong("compose_active_at", 0L)
-                .putString("capture_state", "聊天读取遇到异常，已保护服务运行；请重新进入聊天页面")
+                .putString("capture_state", "读取异常：${error.javaClass.simpleName}，请重新进入聊天页")
                 .apply()
             sendBroadcast(Intent(ACTION_SCREEN_TEXT_UPDATED).setPackage(packageName))
         }
@@ -274,7 +278,7 @@ class ScreenReaderService : AccessibilityService() {
         val weChat = if (sourcePackage == "com.tencent.mm") inspectWeChatWindow(root) else null
         if (weChat != null) {
             prefs.edit().putString("wechat_window_state", weChat.diagnostics).apply()
-            if (!weChat.decision.isConversation) {
+            if (!weChat.decision.isConversation && !(weChat.ocrOnly && prefs.getBoolean("manual_screen_recognition",false) && ScreenCaptureGate.allowsAnalysis())) {
                 clearCapture(prefs, "微信当前页未确认是聊天会话（${weChat.diagnostics}）")
                 return
             }
@@ -283,7 +287,7 @@ class ScreenReaderService : AccessibilityService() {
         val inspectedUi = inspectUi(root)
         val uiState = if (weChat != null) inspectedUi.copy(composerTop = weChat.composerTop) else inspectedUi
         activeImageRegion = uiState.imageRegion?.takeIf { region -> uiState.composerTop != null && region.bottom <= uiState.composerTop }?.let { Rect(it) }
-        val composeActive = isSupportedChatApp(sourcePackage) && uiState.inputFocused && uiState.keyboardVisible
+        val composeActive = weChat?.ocrOnly != true && isSupportedChatApp(sourcePackage) && uiState.inputFocused && uiState.keyboardVisible
         prefs.edit().putBoolean("input_focused", uiState.inputFocused)
             .putBoolean("keyboard_visible", uiState.keyboardVisible)
             .putBoolean("compose_active", composeActive)
@@ -310,7 +314,8 @@ class ScreenReaderService : AccessibilityService() {
             }
         }
 
-        val (chatLines, contactName) = collectChatLines(root, prefs, uiState.composerTop)
+        val (visibleLines, contactName) = collectChatLines(root, prefs, uiState.composerTop)
+        val chatLines = if (weChat?.ocrOnly == true) emptyList() else visibleLines
         val historyScope = ChatHistoryStore.Scope(sourcePackage, contactName)
         ChatHistoryStore.stopIfDifferent(historyScope)
         val oldScope = ocrScope
@@ -364,8 +369,24 @@ class ScreenReaderService : AccessibilityService() {
             return
         }
         val scope = if (contactName.isNotBlank() && uiState.composerTop != null)
-            CaptureScope(sourcePackage, root.windowId, contactName, snapshot, uiState.composerTop)
+            CaptureScope(sourcePackage, root.windowId, contactName, snapshot, uiState.composerTop, chatLines.maxOfOrNull { it.bottom } ?: 0)
             else null
+        // Only debounce empty nodes in the very same verified chat. Never carry a snapshot across a switch.
+        if (snapshot.isBlank() && scope != null && oldScope != null && oldScope.base.isNotBlank() &&
+            oldScope.sourcePackage == scope.sourcePackage && oldScope.windowId == scope.windowId &&
+            oldScope.contact == scope.contact && oldScope.composerTop == scope.composerTop) {
+            val now = android.os.SystemClock.elapsedRealtime()
+            if (emptyFrameScope !== oldScope) {
+                emptyFrameScope = oldScope
+                emptyFrameAt = now
+                mainHandler.postDelayed({ if (!destroyed && emptyFrameScope === oldScope) safeCaptureActiveWindow() }, 650L)
+            }
+            if (now - emptyFrameAt < 600L) {
+                prefs.edit().putBoolean("compose_active",false).putString("capture_state","本次文字为空，正在复核同一会话").apply()
+                return
+            }
+        }
+        emptyFrameScope = null
         if (scope != ocrScope) {
             ocrScope = scope
             prefs.edit().putString("latest_ocr_text", "").putString("latest_visual_evidence", "").putInt("ocr_message_candidates", 0).apply()
@@ -383,6 +404,10 @@ class ScreenReaderService : AccessibilityService() {
                     .putString("idle_openers", "").putString("last_incoming_message", "").apply()
             }
         }
+        if (snapshot.isBlank() && scope == null && lastSnapshot.isNotBlank()) {
+            clearCapture(prefs, "当前未读到聊天文字，可使用读相册截图")
+            return
+        }
         val changed = snapshot.isNotBlank() && (snapshot != lastSnapshot || prefs.getString("latest_text", "").isNullOrBlank())
         if (changed) {
             lastSnapshot = snapshot
@@ -390,7 +415,7 @@ class ScreenReaderService : AccessibilityService() {
                 .putString("latest_text", snapshot)
                 .putString("latest_analysis", "")
                 .putString("source_package", sourcePackage)
-                .putString("capture_state", "已读取聊天文字 · 每2秒采集，稳定后分析")
+                .putString("capture_state", "已读取聊天文字 · 本地分析中")
                 .putLong("captured_at", System.currentTimeMillis())
                 .putString("suggestion_mode", "reply")
                 .putString("idle_openers", "").apply()
@@ -434,6 +459,7 @@ class ScreenReaderService : AccessibilityService() {
             scheduleAnalysis(snapshot, prefs)
         } else if (snapshot.isBlank()) {
             val state = when {
+                weChat?.ocrOnly == true -> "已确认微信标题和聊天信息按钮，仅用截图识别"
                 scope == null -> "未读到消息，缺少" + (if (contactName.isBlank()) "聊天标题" else "输入栏位置") + "；请打开单聊并点一下输入框"
                 !prefs.getString("latest_ocr_text", "").isNullOrBlank() -> "正在使用截图识别的聊天文字"
                 prefs.getBoolean("manual_screen_recognition", false) -> "已确认聊天页，等待截图文字；请把小云移开消息区"
@@ -467,11 +493,8 @@ class ScreenReaderService : AccessibilityService() {
             // Merge the two vertically ordered views by their shared message lines.
             // Never append the entire OCR transcript after accessibility text: doing so
             // falsely makes OCR's last line the newest message even when it is stale.
-            val ocrSupplement = prefs.getString("latest_ocr_text", "").orEmpty()
-                .lineSequence()
-                .filter { it.isNotBlank() && !isAssistantOverlayText(it) }
-                .joinToString("\n")
-            val mergedSnapshot = if (ocrScope?.base == snapshot) TranscriptMerger.merge(snapshot, ocrSupplement) else snapshot
+            val mergedSnapshot = prefs.getString("latest_text", "").orEmpty()
+            if (mergedSnapshot.isBlank()) return@launch
             val header = mergedSnapshot.lineSequence().filter {
                 it.startsWith("[聊天应用包名] ") || it.startsWith("[当前聊天对象] ")
             }.take(2).joinToString("\n")
@@ -560,6 +583,7 @@ class ScreenReaderService : AccessibilityService() {
 
 
     private fun collectChatLines(root: AccessibilityNodeInfo, prefs: android.content.SharedPreferences, composerTop: Int?): Pair<List<ChatLine>, String> {
+        val avatars = mutableListOf<MessageAttribution.Avatar>()
         val found = mutableListOf<ChatLine>()
         val headerCandidates = mutableListOf<ChatLine>()
         val timeLabels = mutableListOf<Pair<Int, String>>()
@@ -574,9 +598,14 @@ class ScreenReaderService : AccessibilityService() {
             if (node.packageName?.toString() == packageName) return
             val editable = node.isPassword || node.isEditable ||
                 node.className?.toString()?.contains("EditText", true) == true
-            if (!editable) {
+            if (!editable && node.isVisibleToUser) {
                 val raw = node.text?.toString()?.trim().orEmpty()
                 val desc = node.contentDescription?.toString()?.trim().orEmpty()
+                if (desc.endsWith("头像") && node.className?.toString()?.contains("Image") == true) {
+                    val b = Rect().also { node.getBoundsInScreen(it) }
+                    avatars.add(MessageAttribution.Avatar(b.left,b.top,b.right,b.bottom))
+                    return
+                }
                 val value = when {
                     raw.length in 1..500 -> raw
                     raw.isBlank() && desc.length in 1..120 -> desc
@@ -668,8 +697,14 @@ class ScreenReaderService : AccessibilityService() {
                 acc
             }
             .takeLast(60)
-        val corrected = unique.map { line ->
-            val correction = prefs.getString("sender_override_${normalizeChatText(line.text).hashCode()}", "").orEmpty()
+        val contact = headerCandidates
+            .filter { it.text.length in 1..32 && it.text !in setOf("+", "＋", "…", "⋯", "···", "返回", "聊天信息", "查看聊天信息", "聊天详情", "群聊信息", "更多功能") }
+            .sortedWith(compareBy<ChatLine> { it.top }.thenBy { kotlin.math.abs((it.left + it.right) / 2 - width / 2) })
+            .firstOrNull()?.text.orEmpty()
+        val corrected = unique.map { rawLine ->
+            val line = rawLine.copy(attribution = MessageAttribution.withAvatar(rawLine.attribution,
+                rawLine.left, rawLine.right, rawLine.top, rawLine.bottom, width, avatars))
+            val correction = prefs.getString(MessageAttribution.correctionKey(root.packageName?.toString().orEmpty(), contact, normalizeChatText(line.text)), "").orEmpty()
             val sender = when (correction) {
                 "ME" -> MessageAttribution.Sender.ME
                 "OTHER" -> MessageAttribution.Sender.OTHER
@@ -680,10 +715,6 @@ class ScreenReaderService : AccessibilityService() {
                 attribution = MessageAttribution.Result(sender, 100, "用户手动纠正")
             )
         }
-        val contact = headerCandidates
-            .filter { it.text.length in 1..32 && it.text !in setOf("+", "＋", "…", "⋯", "···", "返回", "聊天信息", "更多功能") }
-            .sortedWith(compareBy<ChatLine> { it.top }.thenBy { kotlin.math.abs((it.left + it.right) / 2 - width / 2) })
-            .firstOrNull()?.text.orEmpty()
         val timed = corrected.map { line -> line.copy(visibleTime = timeLabels.filter { it.first < line.top }.maxByOrNull { it.first }?.second.orEmpty()) }
         return timed to contact
     }
@@ -691,7 +722,8 @@ class ScreenReaderService : AccessibilityService() {
     private data class WeChatWindowInspection(
         val decision: WeChatChatWindowDetector.Decision,
         val composerTop: Int?,
-        val diagnostics: String
+        val diagnostics: String,
+        val ocrOnly: Boolean
     )
 
     @Suppress("DEPRECATION")
@@ -733,7 +765,7 @@ class ScreenReaderService : AccessibilityService() {
         while (stack.isNotEmpty() && visited < 5000) {
             visited++
             val node = stack.removeLast()
-            if (node.packageName?.toString() != packageName) {
+            if (node.isVisibleToUser && node.packageName?.toString() != packageName) {
                 val bounds = Rect()
                 runCatching { node.getBoundsInScreen(bounds) }
                 val cls = node.className?.toString().orEmpty()
@@ -754,7 +786,7 @@ class ScreenReaderService : AccessibilityService() {
                         )) composerTop = maxOf(composerTop ?: 0, bounds.top)
                 }
                 val title = value.ifBlank { description }
-                if (title.length in 1..32 && !isUiChrome(title) && title !in setOf("+", "＋", "…", "⋯", "···") &&
+                if (title !in setOf("查看聊天信息","聊天详情","群聊信息") && title.length in 1..32 && !isUiChrome(title) && title !in setOf("+", "＋", "…", "⋯", "···") &&
                     bounds.height() > 0 && bounds.top >= viewportTop && bounds.top < viewportTop + height * 0.16f &&
                     bounds.width() < width * 0.85f)
                     hasConversationTitle = true
@@ -800,9 +832,11 @@ class ScreenReaderService : AccessibilityService() {
             else if ((keyboardVisible && hasMessageSemantics) || (hasConversationInfo && hasBubbleLikeText))
                 viewportBottom - (metrics.density * 84).toInt()
             else null
-        val confirmedTop = if (decision.isConversation) (composerTop ?: fallbackTop) else null
+        val ocrOnly = !decision.isConversation && !hasSearchField && hasConversationInfo && hasConversationTitle && editableCount == 0
+        val confirmedTop = if (decision.isConversation) (composerTop ?: fallbackTop)
+            else if (ocrOnly) (viewportBottom - (metrics.density * 84).toInt()).coerceAtLeast(1) else null
         val diagnostics = "${decision.reason}；输入节点 ${editableCount}，工具栏 ${toolbar.size}，标题 ${if (hasConversationTitle) 1 else 0}，键盘 ${if (keyboardVisible) 1 else 0}"
-        return WeChatWindowInspection(decision, confirmedTop, diagnostics)
+        return WeChatWindowInspection(decision, confirmedTop, diagnostics, ocrOnly)
     }
     private fun isSupportedChatApp(packageName: String): Boolean =
         ChatAppAdapter.resolve(packageName) != null
@@ -850,7 +884,7 @@ class ScreenReaderService : AccessibilityService() {
         fun visit(node: AccessibilityNodeInfo?, depth: Int) {
             if (node == null || depth > 64) return
             val editable = node.isEditable || node.className?.toString()?.contains("EditText", true) == true
-            if (editable) {
+            if (editable && node.isVisibleToUser) {
                 val bounds = Rect()
                 node.getBoundsInScreen(bounds)
                 if (!node.isPassword && bounds.top > resources.displayMetrics.heightPixels * 0.30f &&
@@ -1001,7 +1035,7 @@ class ScreenReaderService : AccessibilityService() {
             }
         }
 
-        fun acceptOcr(scope: CaptureScope, text: String, count: Int, frameAt: Long) {
+        fun acceptOcr(scope: CaptureScope, rawText: String, count: Int, frameAt: Long, tops: List<Int> = emptyList()) {
             val service = activeInstance ?: return
             service.mainHandler.post {
                 if (service.destroyed) return@post
@@ -1010,12 +1044,36 @@ class ScreenReaderService : AccessibilityService() {
                 service.safeCaptureActiveWindow()
                 if (!CaptureScope.accepts(scope, service.ocrScope, frameAt, android.os.SystemClock.elapsedRealtime())) return@post
                 val previous = prefs.getString("latest_ocr_text", "").orEmpty()
-                if (text == previous) return@post
+                val text = rawText.lines().joinToString("\n") { row ->
+                    val body = row.substringAfter("：","")
+                    val key = MessageAttribution.correctionKey(scope.sourcePackage, scope.contact, service.normalizeChatText(body))
+                    if (body.isBlank() || service.isAssistantOverlayText(body) || service.looksSensitive(body)) ""
+                    else when (prefs.getString(key,"")) {
+                        "OTHER" -> "对方：$body"
+                        "ME" -> "我：$body"
+                        "UNKNOWN" -> "未知：$body"
+                        else -> row
+                    }
+                }
+                if (text.isBlank() && previous.isNotBlank() && service.emptyOcrScope !== scope) {
+                    service.emptyOcrScope = scope
+                    service.mainHandler.postDelayed({
+                        if (service.emptyOcrScope === scope && service.ocrScope === scope && !service.destroyed)
+                            invalidateOcr()
+                    }, 2000L)
+                    return@post
+                }
+                service.emptyOcrScope = null
                 val effective = if (scope.base.isBlank()) {
                     if (text.isBlank()) "" else "[聊天应用包名] ${scope.sourcePackage}\n[当前聊天对象] ${scope.contact}\n$text"
-                } else TranscriptMerger.merge(scope.base, text)
+                } else TranscriptMerger.mergeVisible(scope.base, text, scope.lastBubbleBottom, tops, scope.composerTop)
                 prefs.edit().putString("latest_ocr_text", text)
-                    .putInt("ocr_message_candidates", count).apply()
+                    .putString("ocr_state", "截图候选 $count 条 · " + when {
+                        text.isBlank() -> "没有可用消息"
+                        scope.base.isBlank() -> "仅截图提供文字"
+                        effective == scope.base -> "未发现可确认的补充消息"
+                        else -> "已合并两路文字"
+                    }).putInt("ocr_message_candidates", count).apply()
                 if (effective == prefs.getString("latest_text", "")) return@post
                 prefs.edit().putString("latest_text", effective).putString("latest_analysis", "")
                     .putString("idle_openers", "").putString("suggestion_mode", "reply").apply()
@@ -1027,7 +1085,7 @@ class ScreenReaderService : AccessibilityService() {
                     service.analysisJob?.cancel()
                     return@post
                 }
-                service.scheduleAnalysis(scope.base.ifBlank { effective }, prefs)
+                service.scheduleAnalysis(effective, prefs)
             }
         }
 

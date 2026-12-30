@@ -54,4 +54,16 @@ object TranscriptMerger {
         while (j < supplement.size) merged.add(supplement[j++])
         return (header + merged).joinToString("\n")
     }
+
+    // Only supplement below the last measured bubble on a freshly rechecked screen.
+    fun mergeVisible(base: String, ocr: String, lastBottom: Int, tops: List<Int>, composer: Int): String {
+        if (lastBottom <= 0 || lastBottom >= composer || ocr.isBlank()) return merge(base, ocr)
+        val lines = ocr.lines()
+        if (tops.size != lines.size || tops.zipWithNext().any { it.first > it.second }) return merge(base, ocr)
+        val tail = lines.filterIndexed { i, row ->
+            tops[i] in lastBottom until composer && row.substringBefore("：") in setOf("对方","我","未知") &&
+                row.substringAfter("：","").isNotBlank()
+        }
+        return if (tail.isEmpty()) merge(base,ocr) else base + "\n" + tail.joinToString("\n")
+    }
 }

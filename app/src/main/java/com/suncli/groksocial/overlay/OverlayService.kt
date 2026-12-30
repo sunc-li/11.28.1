@@ -127,7 +127,7 @@ class OverlayService : Service() {
                     "分析超过30秒仍未完成。请检查网络、DeepSeek API Key 和输入框权限，然后重新触发分析。"
                 !prefs.getString("latest_text", null).isNullOrBlank() ->
                     "已读取到聊天内容，正在生成建议…"
-                else -> "暂时没有读取到聊天文字。请查看上方识别状态与候选数；若系统撤回截图授权，可点重新授权截图。"
+                else -> "暂时没有读取到聊天文字。可点「读相册截图」，独立识别一张已保存的聊天截图。"
             }
             val visuals = if (ScreenCaptureGate.allowsAnalysis()) prefs.getString("latest_visual_evidence","").orEmpty() else ""
             val playback = if (ScreenCaptureGate.allowsAnalysis()) prefs.getString("latest_playback_text","").orEmpty() else ""
@@ -216,7 +216,9 @@ class OverlayService : Service() {
                 if (message.isBlank() || message.startsWith("[当前聊天对象]")) {
                     Toast.makeText(this@OverlayService, "暂时没有可纠正的最新消息", Toast.LENGTH_SHORT).show()
                 } else {
-                    val key = "sender_override_${message.hashCode()}"
+                    val pkg = prefs.getString("source_package","").orEmpty()
+                    val contact = prefs.getString("contact_display_name","").orEmpty()
+                    val key = com.suncli.groksocial.accessibility.MessageAttribution.correctionKey(pkg, contact, message)
                     val dialog = AlertDialog.Builder(this@OverlayService)
                         .setTitle("这条消息是谁发送的？")
                         .setItems(arrayOf("对方发送", "我发送", "无法确定")) { _, which ->
@@ -225,6 +227,8 @@ class OverlayService : Service() {
                                 1 -> "ME"
                                 else -> "UNKNOWN"
                             }
+                            if (contact != prefs.getString("contact_display_name","") || pkg != prefs.getString("source_package","") ||
+                                !ScreenCaptureGate.allowsAnalysis()) return@setItems
                             prefs.edit().putString(key, value).apply()
                             ScreenReaderService.requestCapture()
                             Toast.makeText(this@OverlayService, "已保存归属纠正，正在重新识别当前聊天", Toast.LENGTH_SHORT).show()
@@ -312,7 +316,7 @@ class OverlayService : Service() {
             }
         }
         captureToggle = Button(this).apply {
-            textSize = 10f; text = "开启聊天识别"
+            textSize = 10f; setPadding(0,0,0,0); text = "开启聊天识别"
             setOnClickListener {
                 val prefs = getSharedPreferences("local_screen_context", MODE_PRIVATE)
                 if (ScreenCaptureGate.enabled) {
@@ -326,6 +330,14 @@ class OverlayService : Service() {
                 ScreenReaderService.requestCapture()
             }
         }
+        controls.addView(Button(this).apply {
+            text = "读相册截图"; textSize = 10f; setPadding(0,0,0,0)
+            setOnClickListener {
+                setCollapsed(true)
+                startActivity(Intent(this@OverlayService, com.suncli.groksocial.ChatImageActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            }
+        }, LinearLayout.LayoutParams(0, dp(36), 1f))
         controls.addView(chatButton, LinearLayout.LayoutParams(0, dp(36), 1f))
         controls.addView(captureToggle, LinearLayout.LayoutParams(0, dp(36), 1f))
         body!!.addView(controls)

@@ -207,7 +207,7 @@ class ScreenOcrService : Service() {
                     .putString("ocr_state", "截图已授权，但尚未确认当前聊天页；请查看无障碍识别状态").apply()
                 image.close(); processing.set(false); return@setOnImageAvailableListener
             }
-            getSharedPreferences("local_screen_context", MODE_PRIVATE).edit().putString("ocr_state", "截图已授权，正在读取当前聊天页").apply()
+
             val frameAt = SystemClock.elapsedRealtime()
             try {
                 val plane = image.planes[0]
@@ -252,11 +252,12 @@ class ScreenOcrService : Service() {
                             if (ChatHistoryCore.isVisibleTimeLabel(text) && kotlin.math.abs((b.left+b.right)/2-screenWidth/2) <= screenWidth*0.15f && b.top >= screenHeight*0.14f && b.bottom <= scope.composerTop) b.top to text else null
                         }
                         val observed = System.currentTimeMillis()
+                        val acceptedTops = mutableListOf<Int>()
                         val rows = allLines.mapNotNull { line ->
                                 val value = line.text.trim()
                                 val bounds = line.boundingBox
                                 if (bounds == null || isCoachOverlayText(value) ||
-                                    value == "复制" || value == "填入" || historyLabels.any { it.first == bounds.top && it.second == value } ||
+                                    value.contains("验证码") || value.contains("支付密码") || value == "复制" || value == "填入" || historyLabels.any { it.first == bounds.top && it.second == value } ||
                                     !ChatBubbleClassifier.ocrLineAllowed(
                                         value, bounds.left, bounds.top, bounds.right, bounds.bottom,
                                         screenWidth, screenHeight, scope.composerTop
@@ -266,13 +267,14 @@ class ScreenOcrService : Service() {
                                     val attribution = MessageAttribution.classify(
                                         bounds.left, bounds.right, screenWidth
                                     )
+                                    acceptedTops.add(bounds.top)
                                     HistoryMessage(attribution.sender.label, value, historyLabels.filter { it.first < bounds.top }.maxByOrNull { it.first }?.second.orEmpty(), observed)
                                 }
                             }
                         if (scanning) ScreenReaderService.acceptHistoryOcr(scope, rows.takeLast(60), frameAt)
                         else {
                             val text = rows.takeLast(60).joinToString("\n") { "${it.sender}：${it.text}" }
-                            ScreenReaderService.acceptOcr(scope, text, rows.size, frameAt)
+                            ScreenReaderService.acceptOcr(scope, text, rows.size, frameAt, acceptedTops.takeLast(60))
                         }
                     }
                     .addOnFailureListener { error ->

@@ -50,6 +50,15 @@ class CaptureRegressionInstrumentation : Instrumentation() {
                 }
             }
             awaitLocalReply()
+            val scope = ScreenReaderService.currentOcrScope() ?: error("no scoped conversation")
+            check(scope.lastBubbleBottom > 0 && scope.lastBubbleBottom + 1 < scope.composerTop)
+            prefs.edit().putBoolean("manual_screen_recognition",true).apply()
+            ScreenReaderService.acceptOcr(scope,"对方：今天好累啊",1,SystemClock.elapsedRealtime(),listOf(scope.lastBubbleBottom+1))
+            await("new lower OCR bubble lost without anchor") {
+                prefs.getString("latest_text","").orEmpty().endsWith("对方：今天好累啊") &&
+                    com.suncli.groksocial.ai.CoachReplyContract.replyOptions(prefs.getString("latest_analysis","").orEmpty()).isNotEmpty()
+            }
+            prefs.edit().putBoolean("manual_screen_recognition",false).apply()
             fixture(search = true)
             await("search page did not clear previous conversation") {
                 prefs.getString("latest_text", "").isNullOrBlank() &&
@@ -66,7 +75,7 @@ class CaptureRegressionInstrumentation : Instrumentation() {
             await("manual stop did not clear captured text") {
                 prefs.getString("latest_text", "").isNullOrBlank()
             }
-            result.putString("stream", "\nCAPTURE_REGRESSION_PASS: local reply options, normal chat, one-character contact, search rejection, hidden composer, manual stop\n")
+            result.putString("stream", "\nCAPTURE_REGRESSION_PASS: unanchored lower OCR row, local reply options, normal chat, one-character contact, search rejection, hidden composer, manual stop\n")
             finish(Activity.RESULT_OK, result)
         } catch (t: Throwable) {
             result.putString("stream", "\nCAPTURE_REGRESSION_FAIL: " + t.message + "\n")

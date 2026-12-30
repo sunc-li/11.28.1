@@ -73,8 +73,12 @@ object LocalAiEngine {
         // message has ambiguous sender attribution. This was producing stale,
         // generic suggestions for a previous chat turn.
         if (chronologicalLatest?.sender == "未知") {
+            val assumed = chatContext.trimEnd().substringBeforeLast('\n', "") + "\n对方：" + chronologicalLatest.text
+            val conditional =
+                CoachReplyContract.replyOptions(analyze(context, assumed, useModel = false)).firstOrNull()
             return buildString {
                 appendLine("【Grok Social · 本地识别待确认】")
+                if (conditional != null) appendLine("如果这是对方发的，可考虑「$conditional」")
                 appendLine("最新识别到的消息：${chronologicalLatest.text.take(120)}")
                 appendLine("这条消息的发送者暂时无法可靠判断，因此不会拿上一条旧消息冒充最新问题来生成回复。")
                 appendLine("请使用「纠正归属」将这条消息标记为对方或我发送，再重新分析。")
