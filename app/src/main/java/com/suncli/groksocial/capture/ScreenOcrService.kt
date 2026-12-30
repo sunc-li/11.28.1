@@ -200,9 +200,11 @@ class ScreenOcrService : Service() {
             if (!captureGeometryMatches) { image.close(); return@setOnImageAvailableListener }
             val scanning = ScreenCaptureGate.historyPaused && ChatHistoryStore.active() != null
             if (!ScreenCaptureGate.canRead() || (ScreenCaptureGate.historyPaused && !scanning)) { image.close(); return@setOnImageAvailableListener }
-            if (System.currentTimeMillis() - lastOcrAt < 900L || !processing.compareAndSet(false, true)) { image.close(); return@setOnImageAvailableListener }
+            if (processing.get()) { image.close(); return@setOnImageAvailableListener }
+            val ticket=if(!scanning && getSystemService(android.app.KeyguardManager::class.java)?.isKeyguardLocked==false) OneShot.claim() else 0L
+            if ((ticket==0L && System.currentTimeMillis() - lastOcrAt < 900L) || !processing.compareAndSet(false, true)) { image.close(); return@setOnImageAvailableListener }
             lastOcrAt = System.currentTimeMillis()
-            val scope = ScreenReaderService.currentOcrScope()
+            val scope = if(ticket!=0L) CaptureScope("",-1,"","",(height*0.90).toInt()) else ScreenReaderService.currentOcrScope()
             if (scope == null) {
                 livePrefs().edit()
                     .putString("ocr_state", "截图已授权，但尚未确认当前聊天页；请查看无障碍识别状态").apply()
@@ -221,7 +223,7 @@ class ScreenOcrService : Service() {
                 val bitmap = Bitmap.createBitmap(padded, 0, 0, width, height)
                 if (bitmap !== padded) padded.recycle()
                 image.close()
-                if (!scanning && scope !== lastVisualScope && !visualBusy.get()) {
+                if (ticket==0L && !scanning && scope !== lastVisualScope && !visualBusy.get()) {
                     val region = ScreenReaderService.currentImageRegion(scope)
                     if (region != null && region.left >= 0 && region.top >= 0 && region.right <= width && region.bottom <= height && region.width() >= 32 && region.height() >= 32 &&
                         visualBusy.compareAndSet(false,true)) {
@@ -245,7 +247,9 @@ class ScreenOcrService : Service() {
                         if (destroying || stoppedBySystem || !captureGeometryMatches) return@addOnSuccessListener
                         val screenWidth = width
                         val screenHeight = height
-                        val allLines = result.textBlocks.flatMap { it.lines }
+                        val blocks = result.textBlocks
+                        val sourceBlocks = blocks.flatMap { block->block.lines.map { it to block } }.toMap()
+                        val allLines = blocks.flatMap { it.lines }
                             .sortedWith(compareBy({ it.boundingBox?.top ?: Int.MAX_VALUE }, { it.boundingBox?.left ?: Int.MAX_VALUE }))
                         val historyLabels = allLines.mapNotNull { line ->
                             val b = line.boundingBox ?: return@mapNotNull null
@@ -254,7 +258,9 @@ class ScreenOcrService : Service() {
                         }
                         val observed = System.currentTimeMillis()
                         val acceptedTops = mutableListOf<Int>()
-                        val rows = allLines.mapNotNull { line ->
+                        val bubbles = mutableListOf<HistoryMessage>()
+                        var previousLine:com.google.mlkit.vision.text.Text.Line?=null
+                        for(line in allLines) {
                                 val value = line.text.trim()
                                 val bounds = line.boundingBox
                                 if (bounds == null || isCoachOverlayText(value) ||
@@ -263,15 +269,34 @@ class ScreenOcrService : Service() {
                                         value, bounds.left, bounds.top, bounds.right, bounds.bottom,
                                         screenWidth, screenHeight, scope.composerTop
                                     )) {
-                                    null
+                                    previousLine=null
+                                    continue
                                 } else {
                                     val attribution = MessageAttribution.classify(
                                         bounds.left, bounds.right, screenWidth
                                     )
-                                    acceptedTops.add(bounds.top)
-                                    HistoryMessage(attribution.sender.label, value, historyLabels.filter { it.first < bounds.top }.maxByOrNull { it.first }?.second.orEmpty(), observed)
+                                    val prev=previousLine
+                                    val b=prev?.boundingBox
+                                    val previous=bubbles.lastOrNull()
+                                    val same=prev!=null && b!=null && previous!=null && sourceBlocks[line]===sourceBlocks[prev] &&
+                                        bounds.top-b.bottom in 0..(b.height()*0.48f).toInt() &&
+                                        kotlin.math.abs(bounds.left-b.left)<screenWidth*0.025f &&
+                                        (previous.sender==attribution.sender.label || attribution.sender==MessageAttribution.Sender.UNKNOWN)
+                                    if(same && previous!=null) {
+                                        bubbles[bubbles.lastIndex]=previous.copy(text=previous.text+" "+value)
+                                    } else {
+                                        acceptedTops.add(bounds.top)
+                                        bubbles.add(HistoryMessage(attribution.sender.label, value, historyLabels.filter { it.first < bounds.top }.maxByOrNull { it.first }?.second.orEmpty(), observed))
+                                    }
+                                    previousLine=line
                                 }
                             }
+                        val rows=bubbles.toList()
+                        if(ticket!=0L) {
+                            if(ScreenCaptureGate.allowsAnalysis() && getSystemService(android.app.KeyguardManager::class.java)?.isKeyguardLocked==false)
+                                OneShot.finish(ticket,rows.takeLast(24).map{it.text}.reversed())
+                            return@addOnSuccessListener
+                        }
                         if (scanning) ScreenReaderService.acceptHistoryOcr(scope, rows.takeLast(60), frameAt)
                         else {
                             val text = rows.takeLast(60).joinToString("\n") { "${it.sender}：${it.text}" }

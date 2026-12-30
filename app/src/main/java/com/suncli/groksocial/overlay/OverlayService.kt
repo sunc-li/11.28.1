@@ -193,7 +193,7 @@ class OverlayService : Service() {
             stageCopy?.isEnabled = stageCandidate != null
             stageMark?.isEnabled = stageCandidate != null
 
-            val source = if (mode == "idle" && idle.isNotBlank()) idle else analysis
+            val source = if (mode == "idle" && extractSuggestionLines(idle).isNotEmpty()) idle else analysis
             val compact=Cards.db(this@OverlayService).getBoolean("compact",false)
             val suggestionLines = extractSuggestionLines(source).filter{Guidance.safe(it)}.take(if(compact)1 else 3)
             val warn=source.lineSequence().firstOrNull{it.startsWith("风险提醒：")}.orEmpty()
@@ -201,7 +201,7 @@ class OverlayService : Service() {
             notice?.visibility=if(notice?.text.isNullOrBlank())View.GONE else View.VISIBLE
             notice?.setTextColor(if(warn.isBlank())0xffcdeee3.toInt() else 0xffffcf83.toInt())
             content?.visibility=if(compact && suggestionLines.isNotEmpty()) View.GONE else View.VISIBLE
-            val title = if (mode == "idle" && idle.isNotBlank()) {
+            val title = if (mode == "idle" && source == idle && idle.isNotBlank()) {
                 "对方超过10秒未发新消息 · 自然延续话题"
             } else {
                 "针对对方最新消息 · 回复建议"
@@ -360,7 +360,37 @@ class OverlayService : Service() {
             }
         }
         body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        body!!.addView(voiceCoach, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(32)))
+        val liveActions=LinearLayout(this)
+        liveActions.addView(voiceCoach,LinearLayout.LayoutParams(0,dp(38),1f))
+        val once=Button(this).apply{
+            text="单次读屏";textSize=12f;setPadding(0,0,0,0)
+            setOnClickListener{
+                if(!ScreenCaptureGate.allowsAnalysis() || !livePrefs().getBoolean("manual_screen_recognition",false)){
+                    Toast.makeText(this@OverlayService,"先开启聊天识别和系统截图授权",Toast.LENGTH_LONG).show()
+                    return@setOnClickListener
+                }
+                dialog("只读取下一帧 · 不上传、不保存。请停留在本人聊天页。",listOf("读取当前屏幕")) {
+                    handler.postDelayed({
+                        if(panel==null || !ScreenCaptureGate.allowsAnalysis())return@postDelayed
+                        OneShot.request { lines->
+                            panel?.visibility=View.VISIBLE
+                            if(panel!=null && ScreenCaptureGate.allowsAnalysis() && getSystemService(android.app.KeyguardManager::class.java)?.isKeyguardLocked==false){
+                                if(lines.isEmpty()) Toast.makeText(this@OverlayService,"未读到文字，试试相册截图或粘贴",Toast.LENGTH_LONG).show()
+                                else dialog("选择对方发的那一句 · 最近在上",lines){n->
+                                    setCollapsed(true)
+                                    startActivity(Intent(this@OverlayService,StudioActivity::class.java)
+                                        .putExtra("single",lines[n].take(500)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                                }
+                            }
+                        }
+                        panel?.visibility=View.INVISIBLE
+                        handler.postDelayed({panel?.visibility=View.VISIBLE},500L)
+                    },220L)
+                }
+            }
+        }
+        liveActions.addView(once,LinearLayout.LayoutParams(0,dp(38),1f))
+        body!!.addView(liveActions)
         val controls = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         val chatButton = Button(this).apply {
             text = "和小云聊天"; textSize = 10f
@@ -668,7 +698,7 @@ class OverlayService : Service() {
             val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
             val text = TextView(this).apply {
                 this.text = message; textSize = if(index==0)16f else 13f;
-                setOnClickListener{if(valid())copyText(message)} setTextColor(0xFFFFFFFF.toInt())
+                setOnClickListener{if(valid())copyText(message)}; setTextColor(0xFFFFFFFF.toInt())
                 maxLines = 3; setPadding(0, (3 * density).toInt(), (4 * density).toInt(), (3 * density).toInt())
             }
             row.addView(text, LinearLayout.LayoutParams(0, -2, 1f))
@@ -689,7 +719,7 @@ class OverlayService : Service() {
             }
             row.addView(fill)
             container.addView(row)
-            if(index==0 && why.isNotBlank()) container.addView(TextView(this).apply{text="为什么 · "+why.take(90);textSize=12f;setTextColor(0xffcce9df.toInt())})
+            if(index==0 && why.isNotBlank()) container.addView(TextView(this).apply{this.text="为什么 · "+why.take(90);textSize=12f;setTextColor(0xffcce9df.toInt())})
         }
     }
 
@@ -727,6 +757,7 @@ class OverlayService : Service() {
     }
 
     override fun onDestroy() {
+        OneShot.stop()
         handler.removeCallbacks(refresh)
         ScreenCaptureGate.disable()
         stopService(Intent(this, com.suncli.groksocial.capture.ScreenOcrService::class.java))

@@ -96,7 +96,7 @@ class ScreenReaderService : AccessibilityService() {
                 return
             }
             val state = inspectUi(foregroundChatRoot())
-            if (!state.inputFocused || !state.keyboardVisible) return
+            if (!state.inputFocused || !state.keyboardVisible || !ScreenCaptureGate.allowsAnalysis()) return
             val alreadyShown = prefs.getString("idle_shown_for", "").orEmpty()
             if (alreadyShown == incoming) return
             val contextText = prefs.getString("latest_text", "").orEmpty()

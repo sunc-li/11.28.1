@@ -37,7 +37,7 @@ class StudioActivity:Activity() {
         if(title!="恋语工作台")btn("返回工作台"){home()}
     }
     override fun onCreate(b:Bundle?){super.onCreate(b);window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
-        if(intent.getBooleanExtra("new",false)) edit(JSONObject().put("name",intent.getStringExtra("name")).put("platform",intent.getStringExtra("platform"))) else home()
+        if(intent.hasExtra("single"))practice() else if(intent.getBooleanExtra("new",false)) edit(JSONObject().put("name",intent.getStringExtra("name")).put("platform",intent.getStringExtra("platform"))) else home()
     }
     private fun home(){
         page("恋语工作台")
@@ -124,9 +124,12 @@ class StudioActivity:Activity() {
         val cards=Cards.all(this)
         val selected=choice("选择对象",listOf("临时会话")+cards.map{it.optString("name")+" · "+it.optString("alias")},0)
         val input=field("每行写「我：」或「对方：」。无前缀的单句视作对方发言。")
+        val captured=intent.getStringExtra("single")
+        if(captured!=null){input.setText("对方："+captured.replace("\n"," "));intent.removeExtra("single")}
         val draft=field("我的草稿（可选）")
         val result=TextView(this).apply{setTextColor(green);textSize=17f}
         var option=""
+        val analyzeIndex=body.childCount
         btn("本地分析"){
             val a=cards.getOrNull(selected.selectedItemPosition-1)?:JSONObject()
             val lines=input.text.toString().trim().lines().filter{it.isNotBlank()}.takeLast(40).map{line->
@@ -144,6 +147,7 @@ class StudioActivity:Activity() {
         }
         btn("复制首选"){if(option.isNotBlank())copy(option) else toast("暂无可复制建议")}
         add(result)
+        if(captured!=null)body.getChildAt(analyzeIndex).performClick()
     }
     override fun onDestroy(){work.cancel();super.onDestroy()}
 }
