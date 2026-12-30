@@ -68,4 +68,19 @@ class WeChatChatWindowDetectorTest {
         assertTrue(WeChatChatWindowDetector.toolbarRole("搜索") == null)
         assertTrue(WeChatChatWindowDetector.toolbarRole("切换到按住说话") == "voice")
     }
+    @Test fun ocrCanStartWithTitleDetailsAndBottomControlBeforeAnyBubbleIsReadable() {
+        val s = WeChatChatWindowDetector.Signals(false, true, false, hasConversationInfo = true, hasAnyChatControl = true)
+        assertTrue(WeChatChatWindowDetector.classify(s).isConversation)
+        assertFalse(WeChatChatWindowDetector.classify(s.copy(hasSearchField = true)).isConversation)
+        assertFalse(WeChatChatWindowDetector.classify(s.copy(hasConversationTitle = false)).isConversation)
+        assertFalse(WeChatChatWindowDetector.classify(s.copy(hasAnyChatControl = false)).isConversation)
+        assertTrue(WeChatChatWindowDetector.toolbarRole("切换到键盘输入，按钮") == "voice")
+        assertTrue(WeChatChatWindowDetector.toolbarRole("表情按钮") == "emoji")
+        assertTrue(WeChatChatWindowDetector.toolbarRole("搜索，按钮") == null)
+    }
+
+    @Test fun unrelatedOcrNoiseDoesNotChangeEffectiveChat() {
+        val chat = "我：到家没\n对方：刚到"
+        assertTrue(TranscriptMerger.merge(chat, "未知：杂字") == chat)
+    }
 }

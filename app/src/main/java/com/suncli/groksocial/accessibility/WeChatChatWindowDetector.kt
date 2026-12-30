@@ -26,11 +26,12 @@ object WeChatChatWindowDetector {
 
     /** Control descriptions are stronger evidence than a generic edit field or keyboard. */
     fun toolbarRole(label: String): String? {
-        val text = label.trim().replace(" ", "")
+        if (label.trim() == "更多按钮") return "more"
+        val text = label.trim().replace(" ", "").removeSuffix("，按钮").removeSuffix(",按钮").removeSuffix("按钮")
         return when (text) {
-            "切换到按住说话", "切换到语音", "切换到语音输入", "切换到文本输入", "切换到键盘", "切换到文字输入", "按住说话", "语音输入" -> "voice"
-            "表情", "表情面板", "打开表情", "表情按钮", "关闭表情" -> "emoji"
-            "+", "＋", "更多功能", "更多按钮", "添加附件" -> "more"
+            "切换到按住说话", "切换到语音输入模式", "切换到键盘输入", "切换到语音", "切换到语音输入", "切换到文本输入", "切换到键盘", "切换到文字输入", "按住说话", "语音输入" -> "voice"
+            "表情", "表情面板", "打开表情", "切换到表情", "关闭表情" -> "emoji"
+            "+", "＋", "加号", "更多功能", "更多功能已折叠", "添加附件" -> "more"
             "发送" -> "send"
             else -> null
         }
@@ -43,6 +44,8 @@ object WeChatChatWindowDetector {
             return Decision(true, if (signals.hasBubbleLikeText) "composer-title-and-bubble-text" else "composer-and-conversation-title")
         if (signals.hasChatToolbar)
             return Decision(true, "chat-toolbar-and-title")
+        if (signals.hasConversationInfo && signals.hasAnyChatControl)
+            return Decision(true, "chat-info-and-bottom-control")
         if (signals.hasConversationInfo && signals.hasBubbleLikeText && (signals.hasAnyChatControl || signals.hasMessageSemantics))
             return Decision(true, "chat-info-with-message-evidence")
         if (signals.keyboardVisible && signals.hasBubbleLikeText && signals.hasMessageSemantics)

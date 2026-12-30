@@ -94,7 +94,11 @@ class OverlayService : Service() {
             val accessibilityCount = prefs.getInt("accessibility_message_candidates", 0)
             val ocrCount = prefs.getInt("ocr_message_candidates", 0)
             val ocrState = prefs.getString("ocr_state", "截图识别未启动").orEmpty()
-            val profileHeader = "当前聊天：$visibleContact\n人设：${relationship.personaName} · 关系阶段：${relationship.relationStage}\n识别状态：$captureState\n截图状态：$ocrState\n候选消息：无障碍 $accessibilityCount · OCR $ocrCount\n\n"
+            val preview = if (ScreenCaptureGate.allowsAnalysis() && ScreenReaderService.isConnected())
+                prefs.getString("latest_text", "").orEmpty().lineSequence()
+                    .filter { it.startsWith("对方：") || it.startsWith("我：") || it.startsWith("未知：") }
+                    .toList().takeLast(2).joinToString("\n") { it.take(100) } else ""
+            val profileHeader = (if (preview.isBlank()) "" else "$preview\n") + "当前聊天：$visibleContact\n人设：${relationship.personaName} · 关系阶段：${relationship.relationStage}\n识别状态：$captureState\n截图状态：$ocrState\n候选消息：无障碍 $accessibilityCount · OCR $ocrCount\n\n"
             val composeActive = prefs.getBoolean("compose_active", false)
             val analysisStartedAt = prefs.getLong("analysis_started_at", 0L)
             val analysisAge = if (analysisStartedAt > 0L) System.currentTimeMillis() - analysisStartedAt else 0L
@@ -368,9 +372,10 @@ class OverlayService : Service() {
             setLineSpacing(dp(2).toFloat(), 1.02f)
             setPadding(dp(4), dp(2), dp(4), dp(5))
         }
-        scrollContent.addView(content)
+        
         suggestions = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         scrollContent.addView(suggestions)
+        scrollContent.addView(content)
         stageTopicText = TextView(this).apply {
             text = "关系阶段：等待读取"; textSize = 11f; setTextColor(0xffdbeeff.toInt()); setPadding(dp(4),dp(5),dp(4),dp(4))
         }
@@ -447,7 +452,7 @@ class OverlayService : Service() {
         val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY else WindowManager.LayoutParams.TYPE_PHONE
         val initialWidth = (screenWidth * 0.88f).toInt().coerceAtMost(screenWidth - dp(16))
-        val initialHeight = dp(340).coerceAtMost((screenHeight * 0.48f).toInt())
+        val initialHeight = dp(394).coerceAtMost((screenHeight * 0.48f).toInt())
         expandedHeight = initialHeight
         val lp = WindowManager.LayoutParams(
             initialWidth, initialHeight, type,
@@ -466,8 +471,11 @@ class OverlayService : Service() {
         try {
             windowManager?.addView(root, lp)
             getSharedPreferences("local_screen_context", MODE_PRIVATE).edit().putString("overlay_state", "running").apply()
-            ScreenCaptureGate.disable()
-            setCollapsed(true)
+            // An explicit projection grant may precede overlay creation.
+            if (ScreenCaptureGate.enabled) {
+                ScreenCaptureGate.setExpanded(true)
+                ScreenReaderService.requestCapture()
+            } else setCollapsed(true)
         } catch (error: Exception) {
             Log.e("GrokSocial", "Unable to attach overlay window", error)
             panel = null
@@ -507,7 +515,7 @@ class OverlayService : Service() {
                     MotionEvent.ACTION_DOWN -> { downX = event.rawX; downY = event.rawY; startW = lp.width; startH = lp.height; return true }
                     MotionEvent.ACTION_MOVE -> {
                         val minW = (220 * density).toInt()
-                        val minH = (112 * density).toInt()
+                        val minH = (300 * density).toInt()
                         lp.width = (startW + (event.rawX - downX).toInt()).coerceIn(minW, screenWidth - (16 * density).toInt())
                         lp.height = (startH + (event.rawY - downY).toInt()).coerceIn(minH, (screenHeight * 0.72f).toInt())
                         runCatching { panel?.let { windowManager?.updateViewLayout(it, lp) } }

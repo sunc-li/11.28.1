@@ -275,6 +275,11 @@ class ScreenOcrService : Service() {
                             ScreenReaderService.acceptOcr(scope, text, rows.size, frameAt)
                         }
                     }
+                    .addOnFailureListener { error ->
+                        if (!destroying && !stoppedBySystem && ScreenCaptureGate.canRead())
+                            getSharedPreferences("local_screen_context", MODE_PRIVATE).edit()
+                                .putString("ocr_state", "文字识别失败：${error.javaClass.simpleName}，正在重试").apply()
+                    }
                     .addOnCompleteListener {
                         bitmap.recycle()
                         processing.set(false)

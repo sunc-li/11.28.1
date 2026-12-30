@@ -369,6 +369,9 @@ class ScreenReaderService : AccessibilityService() {
         if (scope != ocrScope) {
             ocrScope = scope
             prefs.edit().putString("latest_ocr_text", "").putString("latest_visual_evidence", "").putInt("ocr_message_candidates", 0).apply()
+            if (snapshot.isNotBlank() && snapshot == lastSnapshot && prefs.getString("latest_text", "") != snapshot) {
+                lastSnapshot = ""
+            }
             if (snapshot.isBlank()) {
                 lastSnapshot = ""
                 analysisGeneration++
@@ -380,7 +383,7 @@ class ScreenReaderService : AccessibilityService() {
                     .putString("idle_openers", "").putString("last_incoming_message", "").apply()
             }
         }
-        val changed = snapshot.isNotBlank() && snapshot != lastSnapshot
+        val changed = snapshot.isNotBlank() && (snapshot != lastSnapshot || prefs.getString("latest_text", "").isNullOrBlank())
         if (changed) {
             lastSnapshot = snapshot
             prefs.edit()
@@ -430,8 +433,13 @@ class ScreenReaderService : AccessibilityService() {
                 .putString("idle_openers", "").apply()
             scheduleAnalysis(snapshot, prefs)
         } else if (snapshot.isBlank()) {
-            prefs.edit().putString("capture_state",
-                "无障碍服务运行中，但此页面未向系统开放可读取聊天文字；可尝试开启截图识别").apply()
+            val state = when {
+                scope == null -> "未读到消息，缺少" + (if (contactName.isBlank()) "聊天标题" else "输入栏位置") + "；请打开单聊并点一下输入框"
+                !prefs.getString("latest_ocr_text", "").isNullOrBlank() -> "正在使用截图识别的聊天文字"
+                prefs.getBoolean("manual_screen_recognition", false) -> "已确认聊天页，等待截图文字；请把小云移开消息区"
+                else -> "未读到消息，请开启截图识别"
+            }
+            prefs.edit().putString("capture_state", state).apply()
         }
         lastFocusState = uiState.inputFocused
         lastComposeActive = composeActive
@@ -452,7 +460,7 @@ class ScreenReaderService : AccessibilityService() {
         analysisJob = serviceScope.launch {
             // Coalesce accessibility-event bursts. Capture may poll every 2 seconds,
             // but model inference should wait for a stable snapshot.
-            delay(1_400L)
+            delay(180L)
             if (generation != analysisGeneration || !ScreenCaptureGate.allowsAnalysis()) return@launch
             // Local reasoning is allowed whenever chat text is available.
             // compose_active is checked only before the optional paid cloud enhancement.
@@ -491,6 +499,8 @@ class ScreenReaderService : AccessibilityService() {
                 .apply()
             sendBroadcast(Intent(ACTION_ANALYSIS_UPDATED).setPackage(packageName))
 
+            delay(1_220L)
+            if (generation != analysisGeneration || !ScreenCaptureGate.allowsAnalysis()) return@launch
             if (LocalModelRuntime.isReady && LatestMessageGate.canReply(combinedContext)) {
                 val enhanced = withTimeoutOrNull(25_000L) {
                     LocalAiEngine.analyze(this@ScreenReaderService, combinedContext)
@@ -558,7 +568,7 @@ class ScreenReaderService : AccessibilityService() {
         val height = metrics.heightPixels
 
         fun visit(node: AccessibilityNodeInfo?, depth: Int) {
-            if (node == null || depth > 22 || found.size >= 180) return
+            if (node == null || depth > 64 || found.size >= 180) return
             // Never ingest nodes owned by Grok Social itself. The floating coach is
             // drawn above the chat app and must not become part of the conversation.
             if (node.packageName?.toString() == packageName) return
@@ -751,8 +761,8 @@ class ScreenReaderService : AccessibilityService() {
                 if (bounds.top >= viewportTop && bounds.top < viewportTop + height * 0.16f &&
                     listOf(value, description).any { it.trim() in setOf("聊天信息", "查看聊天信息", "群聊信息", "聊天详情") })
                     hasConversationInfo = true
-                val role = WeChatChatWindowDetector.toolbarRole(description)
-                    ?: WeChatChatWindowDetector.toolbarRole(value)
+                val role = if (editable) null else (WeChatChatWindowDetector.toolbarRole(description)
+                    ?: WeChatChatWindowDetector.toolbarRole(value))
                 if (role != null && bounds.width() > 0 && WeChatChatWindowDetector.composerAtBottom(
                         bounds.top, bounds.bottom, viewportTop, viewportBottom, true
                     )) toolbar[role] = minOf(toolbar[role] ?: bounds.top, bounds.top)
@@ -838,7 +848,7 @@ class ScreenReaderService : AccessibilityService() {
         val imageRegions = mutableListOf<Rect>()
         val metrics = realDisplayMetrics()
         fun visit(node: AccessibilityNodeInfo?, depth: Int) {
-            if (node == null || depth > 20 || descriptions.size > 40) return
+            if (node == null || depth > 64) return
             val editable = node.isEditable || node.className?.toString()?.contains("EditText", true) == true
             if (editable) {
                 val bounds = Rect()
@@ -852,7 +862,7 @@ class ScreenReaderService : AccessibilityService() {
             val desc = node.contentDescription?.toString().orEmpty()
             if (desc.isNotBlank() && (cls.contains("Image", true) || desc.contains("照片") ||
                     desc.contains("图片") || desc.contains("头像") || desc.contains("相册"))) {
-                descriptions.add(desc.take(120))
+                if (descriptions.size < 40) descriptions.add(desc.take(120))
                 if (listOf("图片","照片","表情包","表情图片","photo","image message").any { it in desc } &&
                     listOf("头像","按钮","相册","背景").none { it in desc }) {
                     val bounds = Rect(); node.getBoundsInScreen(bounds)
@@ -999,24 +1009,25 @@ class ScreenReaderService : AccessibilityService() {
                 if (!ScreenCaptureGate.allowsAnalysis() || !prefs.getBoolean("manual_screen_recognition", false)) return@post
                 service.safeCaptureActiveWindow()
                 if (!CaptureScope.accepts(scope, service.ocrScope, frameAt, android.os.SystemClock.elapsedRealtime())) return@post
-                if (text == prefs.getString("latest_ocr_text", "")) return@post
+                val previous = prefs.getString("latest_ocr_text", "").orEmpty()
+                if (text == previous) return@post
+                val effective = if (scope.base.isBlank()) {
+                    if (text.isBlank()) "" else "[聊天应用包名] ${scope.sourcePackage}\n[当前聊天对象] ${scope.contact}\n$text"
+                } else TranscriptMerger.merge(scope.base, text)
                 prefs.edit().putString("latest_ocr_text", text)
                     .putInt("ocr_message_candidates", count).apply()
-                prefs.edit().putString("latest_analysis", "").apply()
-                // An OCR-only transcript is allowed only for a confirmed, scoped chat.
-                if (scope.base.isBlank()) {
-                    if (text.isBlank()) {
-                        service.analysisGeneration++
-                        service.analysisJob?.cancel()
-                        prefs.edit().putString("latest_text", "").putString("latest_analysis", "").apply()
-                        return@post
-                    }
-                    val snapshot = "[聊天应用包名] ${scope.sourcePackage}\n[当前聊天对象] ${scope.contact}\n$text"
-                    prefs.edit().putString("latest_text", snapshot).putString("latest_analysis", "").apply()
-                    service.scheduleAnalysis(snapshot, prefs)
-                } else {
-                    service.scheduleAnalysis(scope.base, prefs)
+                if (effective == prefs.getString("latest_text", "")) return@post
+                prefs.edit().putString("latest_text", effective).putString("latest_analysis", "")
+                    .putString("idle_openers", "").putString("suggestion_mode", "reply").apply()
+                service.mainHandler.removeCallbacks(service.idleCheck)
+                service.idleGeneration++
+                service.idleJob?.cancel()
+                if (effective.isBlank()) {
+                    service.analysisGeneration++
+                    service.analysisJob?.cancel()
+                    return@post
                 }
+                service.scheduleAnalysis(scope.base.ifBlank { effective }, prefs)
             }
         }
 
