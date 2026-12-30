@@ -1,4 +1,5 @@
 package com.suncli.groksocial.capture
+import com.suncli.groksocial.v2.*
 
 import android.app.Notification
 import android.app.NotificationChannel
@@ -89,13 +90,13 @@ class ScreenOcrService : Service() {
             val manager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
             projection = manager.getMediaProjection(code, data)
             startCapture()
-            getSharedPreferences("local_screen_context", MODE_PRIVATE).edit()
+            livePrefs().edit()
                 .putBoolean("manual_screen_recognition", true)
                 .putBoolean("ocr_reauthorization_needed", false)
                 .putString("ocr_state", "屏幕 OCR 运行中（系统录屏指示可见）").apply()
         } catch (e: Exception) {
             startupFailed = true
-            getSharedPreferences("local_screen_context", MODE_PRIVATE).edit()
+            livePrefs().edit()
                 .putBoolean("manual_screen_recognition", false)
                 .putBoolean("ocr_reauthorization_needed", true)
                 .putString("ocr_state", "OCR 启动失败，请重新授权：${e.message}").apply()
@@ -111,7 +112,7 @@ class ScreenOcrService : Service() {
 
     /** Only explicitly requested, UID-scoped, Android-permitted playback; never records the mic. */
     private fun startPlayback() {
-        val prefs = getSharedPreferences("local_screen_context", MODE_PRIVATE)
+        val prefs = livePrefs()
         if (playbackJob?.isActive == true) return
         val activeProjection = projection
         val scope = ScreenReaderService.currentOcrScope()
@@ -203,7 +204,7 @@ class ScreenOcrService : Service() {
             lastOcrAt = System.currentTimeMillis()
             val scope = ScreenReaderService.currentOcrScope()
             if (scope == null) {
-                getSharedPreferences("local_screen_context", MODE_PRIVATE).edit()
+                livePrefs().edit()
                     .putString("ocr_state", "截图已授权，但尚未确认当前聊天页；请查看无障碍识别状态").apply()
                 image.close(); processing.set(false); return@setOnImageAvailableListener
             }
@@ -279,7 +280,7 @@ class ScreenOcrService : Service() {
                     }
                     .addOnFailureListener { error ->
                         if (!destroying && !stoppedBySystem && ScreenCaptureGate.canRead())
-                            getSharedPreferences("local_screen_context", MODE_PRIVATE).edit()
+                            livePrefs().edit()
                                 .putString("ocr_state", "文字识别失败：${error.javaClass.simpleName}，正在重试").apply()
                     }
                     .addOnCompleteListener {
@@ -298,7 +299,7 @@ class ScreenOcrService : Service() {
             override fun onCapturedContentResize(contentWidth: Int, contentHeight: Int) {
                 captureGeometryMatches = contentWidth == width && contentHeight == height
                 if (!captureGeometryMatches) {
-                    getSharedPreferences("local_screen_context", MODE_PRIVATE).edit()
+                    livePrefs().edit()
                         .putString("ocr_state", "截图范围与整屏尺寸不一致；请停止截图并重新授权整屏").apply()
                     ScreenReaderService.invalidateOcr()
                 }
@@ -306,7 +307,7 @@ class ScreenOcrService : Service() {
             override fun onStop() {
                 if (destroying) return
                 stoppedBySystem = true
-                val prefs = getSharedPreferences("local_screen_context", MODE_PRIVATE)
+                val prefs = livePrefs()
                 // System lock or revocation ends the MediaProjection session.
                 // Never reuse a revoked consent token or restart it silently.
                 if (prefs.getBoolean("manual_screen_recognition", false)) {
@@ -363,7 +364,7 @@ class ScreenOcrService : Service() {
         projection?.stop()
         worker?.quitSafely()
         runCatching { recognizer.close() }
-        val prefs = getSharedPreferences("local_screen_context", MODE_PRIVATE)
+        val prefs = livePrefs()
         if (!stoppedBySystem && !startupFailed && prefs.getBoolean("manual_screen_recognition", false)) {
             prefs.edit().putBoolean("manual_screen_recognition", false)
                 .putBoolean("ocr_reauthorization_needed", true)

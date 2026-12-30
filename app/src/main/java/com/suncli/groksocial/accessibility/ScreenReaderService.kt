@@ -1,4 +1,5 @@
 package com.suncli.groksocial.accessibility
+import com.suncli.groksocial.v2.*
 
 import android.accessibilityservice.AccessibilityService
 import android.app.KeyguardManager
@@ -85,7 +86,7 @@ class ScreenReaderService : AccessibilityService() {
     private val idleCheck = object : Runnable {
         override fun run() {
             if (destroyed) return
-            val prefs = getSharedPreferences("local_screen_context", MODE_PRIVATE)
+            val prefs = livePrefs()
             val incoming = prefs.getString("last_incoming_message", "").orEmpty()
             val incomingAt = prefs.getLong("last_incoming_at", 0L)
             if (incoming.isBlank() || incomingAt == 0L) return
@@ -121,7 +122,7 @@ class ScreenReaderService : AccessibilityService() {
         activeInstance = this
         ocrScope = null
         destroyed = false
-        getSharedPreferences("local_screen_context", MODE_PRIVATE).edit()
+        livePrefs().edit()
             .putString("capture_state", "无障碍实时读取已连接；每2秒检查当前聊天窗口").apply()
         mainHandler.removeCallbacks(pollWindow)
         mainHandler.post(pollWindow)
@@ -142,8 +143,8 @@ class ScreenReaderService : AccessibilityService() {
             captureActiveWindow(eventPackage)
         } catch (error: Exception) {
             Log.e("GrokSocial", "Accessibility capture failed", error)
-            clearCapture(getSharedPreferences("local_screen_context", MODE_PRIVATE), "读取异常，已清除旧会话")
-            getSharedPreferences("local_screen_context", MODE_PRIVATE).edit()
+            clearCapture(livePrefs(), "读取异常，已清除旧会话")
+            livePrefs().edit()
                 .putBoolean("compose_active", false)
                 .putLong("compose_active_at", 0L)
                 .putString("capture_state", "读取异常：${error.javaClass.simpleName}，请重新进入聊天页")
@@ -153,6 +154,7 @@ class ScreenReaderService : AccessibilityService() {
     }
 
     private fun clearCapture(prefs: android.content.SharedPreferences, reason: String) {
+        Cards.switchTo("")
         ChatHistoryStore.stop()
         ocrScope = null
         activeImageRegion = null
@@ -196,7 +198,7 @@ class ScreenReaderService : AccessibilityService() {
 
     /** Polling is intentional: some chat apps update their tree without a useful event. */
     private fun captureActiveWindow(eventPackage: String = "") {
-        val prefs = getSharedPreferences("local_screen_context", MODE_PRIVATE)
+        val prefs = livePrefs()
         if (!ScreenCaptureGate.canRead()) {
             if (lastSnapshot.isNotBlank() || prefs.getString("latest_text", "").orEmpty().isNotBlank() || prefs.getString("capture_state", "") != "聊天识别已暂停；展开小云并主动开启")
                 clearCapture(prefs, "聊天识别已暂停；展开小云并主动开启")
@@ -222,6 +224,7 @@ class ScreenReaderService : AccessibilityService() {
 
         // Only capture the explicitly supported chat apps. Do not collect unrelated screens.
         if (ChatAppAdapter.resolve(sourcePackage) == null) {
+            Cards.switchTo("")
             ChatHistoryStore.stop()
             ocrScope = null
             if (sourcePackage != lastSourcePackage) {
@@ -318,14 +321,16 @@ class ScreenReaderService : AccessibilityService() {
         val chatLines = if (weChat?.ocrOnly == true) emptyList() else visibleLines
         val historyScope = ChatHistoryStore.Scope(sourcePackage, contactName)
         ChatHistoryStore.stopIfDifferent(historyScope)
+        val identity = "$sourcePackage/${root.windowId}/$contactName"
         val oldScope = ocrScope
-        if (oldScope != null && (oldScope.sourcePackage != sourcePackage ||
-                oldScope.windowId != root.windowId || oldScope.contact != contactName)) {
+        if ((Cards.session.isNotBlank() && Cards.session != identity) || (oldScope != null && (oldScope.sourcePackage != sourcePackage ||
+                oldScope.windowId != root.windowId || oldScope.contact != contactName))) {
             clearCapture(prefs, "已切换聊天会话")
             prefs.edit().putBoolean("compose_active", composeActive)
                 .putBoolean("input_focused", uiState.inputFocused)
                 .putLong("compose_active_at", if (composeActive) System.currentTimeMillis() else 0L).apply()
         }
+        Cards.switchTo(identity)
         prefs.edit()
             .putInt("accessibility_message_candidates", chatLines.size)
             .putLong("accessibility_last_capture_at", System.currentTimeMillis())
@@ -340,7 +345,7 @@ class ScreenReaderService : AccessibilityService() {
 
         val header = "[聊天应用包名] $sourcePackage\n" +
             (if (contactName.isNotBlank()) "[当前聊天对象] $contactName\n" else "")
-        val snapshot = if (transcript.isBlank()) "" else header + transcript.takeLast(8800)
+        val snapshot = if (transcript.isBlank()) "" else header + CoachReplyContract.recentChat(transcript,8800)
         if (ScreenCaptureGate.historyPaused) {
             // Scrolling old messages must never drive live suggestions, cloud calls or one-tap replies.
             val historyOcrScope = if (ChatHistoryStore.active() == historyScope && contactName.isNotBlank() && uiState.composerTop != null)
@@ -408,7 +413,7 @@ class ScreenReaderService : AccessibilityService() {
             clearCapture(prefs, "当前未读到聊天文字，可使用读相册截图")
             return
         }
-        val changed = snapshot.isNotBlank() && (snapshot != lastSnapshot || prefs.getString("latest_text", "").isNullOrBlank())
+        val changed = snapshot.isNotBlank() && (ConversationSnapshot.from(snapshot,Cards.session).fingerprint != ConversationSnapshot.from(lastSnapshot,Cards.session).fingerprint || prefs.getString("latest_text", "").isNullOrBlank())
         if (changed) {
             lastSnapshot = snapshot
             prefs.edit()
@@ -477,6 +482,8 @@ class ScreenReaderService : AccessibilityService() {
     ) {
         if (snapshot.isBlank() || !ScreenCaptureGate.allowsAnalysis()) return
         val generation = ++analysisGeneration
+        val epoch = Cards.epoch
+        val startTime = android.os.SystemClock.elapsedRealtime()
         analysisJob?.cancel()
         prefs.edit()
             .putString("suggestion_mode", "reply")
@@ -487,7 +494,7 @@ class ScreenReaderService : AccessibilityService() {
             // Coalesce accessibility-event bursts. Capture may poll every 2 seconds,
             // but model inference should wait for a stable snapshot.
             delay(180L)
-            if (generation != analysisGeneration || !ScreenCaptureGate.allowsAnalysis()) return@launch
+            if (epoch != Cards.epoch || generation != analysisGeneration || !ScreenCaptureGate.allowsAnalysis()) return@launch
             // Local reasoning is allowed whenever chat text is available.
             // compose_active is checked only before the optional paid cloud enhancement.
             // Merge the two vertically ordered views by their shared message lines.
@@ -498,13 +505,22 @@ class ScreenReaderService : AccessibilityService() {
             val header = mergedSnapshot.lineSequence().filter {
                 it.startsWith("[聊天应用包名] ") || it.startsWith("[当前聊天对象] ")
             }.take(2).joinToString("\n")
-            val combinedContext = header + "\n" + CoachReplyContract.recentChat(mergedSnapshot, 8200)
+            val snap = ConversationSnapshot.from(mergedSnapshot, Cards.bound, generation)
+            val card=Cards.current(this@ScreenReaderService)
+            val name=prefs.getString("contact_display_name","").orEmpty()
+            val opt=Cards.options(this@ScreenReaderService,card,Guidance.group(name))
+            val special=Guidance.decide(snap.rows,opt)
+            val combinedContext = "[聊天应用包名] "+snap.platform+"\n"+
+                (if(snap.person.isBlank()) "" else "[当前聊天对象] "+snap.person+"\n")+
+                CoachReplyContract.recentChat(mergedSnapshot, 8200)
+            prefs.edit().putInt("generation",generation).putInt("messageCount",snap.rows.size)
+                .putInt("unknownCount",snap.rows.count{it.startsWith("未知：")}).apply()
 
             // Always put a local answer on screen first. A slow or failed cloud request
             // must never leave the panel empty or stuck on "analyzing".
             prefs.edit().putString("analysis_state", AnalysisState.LOCAL_RUNNING).apply()
             val localResult = runCatching {
-                LocalAiEngine.analyze(this@ScreenReaderService, combinedContext, useModel = false)
+                special?.display() ?: LocalAiEngine.analyze(this@ScreenReaderService, combinedContext, useModel = false)
             }
             localResult.exceptionOrNull()?.let { if (it is kotlinx.coroutines.CancellationException) throw it }
             localResult.onFailure { error ->
@@ -514,32 +530,34 @@ class ScreenReaderService : AccessibilityService() {
                 "本机分析暂不可用：${error.message ?: "未识别到可用聊天内容"}\n" +
                     "建议：请确认聊天文字已读取，并核对消息发送者归属。"
             }
-            if (generation != analysisGeneration) return@launch
+            if (epoch != Cards.epoch || generation != analysisGeneration) return@launch
             prefs.edit()
+                .putLong("firstMs",android.os.SystemClock.elapsedRealtime()-startTime)
                 .putString("latest_analysis", localFallback)
                 .putString("analysis_state", if (localResult.isSuccess) AnalysisState.LOCAL_READY else AnalysisState.FAILED)
                 .putLong("analysis_at", System.currentTimeMillis())
                 .apply()
             sendBroadcast(Intent(ACTION_ANALYSIS_UPDATED).setPackage(packageName))
 
+            if(special!=null) {
+                mainHandler.removeCallbacks(idleCheck)
+                prefs.edit().putString("analysis_state",AnalysisState.COMPLETE_LOCAL).apply()
+                return@launch
+            }
             delay(1_220L)
-            if (generation != analysisGeneration || !ScreenCaptureGate.allowsAnalysis()) return@launch
+            if (epoch != Cards.epoch || generation != analysisGeneration || !ScreenCaptureGate.allowsAnalysis()) return@launch
             if (LocalModelRuntime.isReady && LatestMessageGate.canReply(combinedContext)) {
                 val enhanced = withTimeoutOrNull(25_000L) {
                     LocalAiEngine.analyze(this@ScreenReaderService, combinedContext)
                 }
-                if (generation != analysisGeneration) return@launch
-                if (!enhanced.isNullOrBlank()) {
+                if (epoch != Cards.epoch || generation != analysisGeneration) return@launch
+                if (!enhanced.isNullOrBlank() && CoachReplyContract.replyOptions(enhanced).any { Guidance.safe(it) }) {
                     localFallback = enhanced
                     prefs.edit().putString("latest_analysis", localFallback)
                         .putLong("analysis_at", System.currentTimeMillis()).apply()
                     sendBroadcast(Intent(ACTION_ANALYSIS_UPDATED).setPackage(packageName))
                 }
             }
-            RelationshipProfile.recordInteractionEvidence(
-                this@ScreenReaderService, combinedContext,
-                prefs.getString("contact_display_name", "").orEmpty()
-            )
             if (!ScreenCaptureGate.allowsAnalysis() || !LatestMessageGate.canReply(combinedContext) || !prefs.getBoolean("compose_active", false) ||
                 !prefs.getBoolean("deepseek_enabled", false)) {
                 prefs.edit().putString("analysis_state", if (localResult.isSuccess) AnalysisState.COMPLETE_LOCAL else AnalysisState.COMPLETE_LOCAL_FALLBACK).apply()
@@ -551,12 +569,12 @@ class ScreenReaderService : AccessibilityService() {
                 DeepSeekClient.analyze(this@ScreenReaderService, combinedContext, "reply")
             }
             cloudResult.exceptionOrNull()?.let { if (it is kotlinx.coroutines.CancellationException) throw it }
-            if (generation != analysisGeneration || !prefs.getBoolean("compose_active", false) ||
+            if (epoch != Cards.epoch || generation != analysisGeneration || !prefs.getBoolean("compose_active", false) ||
                 !prefs.getBoolean("deepseek_enabled", false)) return@launch
 
             val finalResult = cloudResult.fold(
                 onSuccess = { response ->
-                    val failed = response.startsWith("DeepSeek 请求失败") ||
+                    val failed = CoachReplyContract.replyOptions(response).none { Guidance.safe(it) } || response.startsWith("DeepSeek 请求失败") ||
                         response.contains("没有可用的 API Key") ||
                         response.contains("返回了空结果")
                     if (failed) {
@@ -583,6 +601,7 @@ class ScreenReaderService : AccessibilityService() {
 
 
     private fun collectChatLines(root: AccessibilityNodeInfo, prefs: android.content.SharedPreferences, composerTop: Int?): Pair<List<ChatLine>, String> {
+        var nodeCount=0
         val avatars = mutableListOf<MessageAttribution.Avatar>()
         val found = mutableListOf<ChatLine>()
         val headerCandidates = mutableListOf<ChatLine>()
@@ -592,7 +611,7 @@ class ScreenReaderService : AccessibilityService() {
         val height = metrics.heightPixels
 
         fun visit(node: AccessibilityNodeInfo?, depth: Int) {
-            if (node == null || depth > 64 || found.size >= 180) return
+            if (node == null || depth > 64 || ++nodeCount > 5000) return
             // Never ingest nodes owned by Grok Social itself. The floating coach is
             // drawn above the chat app and must not become part of the conversation.
             if (node.packageName?.toString() == packageName) return
@@ -670,6 +689,7 @@ class ScreenReaderService : AccessibilityService() {
         }
         visit(root, 0)
 
+        prefs.edit().putInt("nodeCount",nodeCount).apply()
         // Accessibility trees often expose the same bubble text through nested
         // parent/child nodes. Merge same-text nodes that occupy the same visual row,
         // while preserving repeated messages on different rows.
@@ -951,7 +971,8 @@ class ScreenReaderService : AccessibilityService() {
         }
         find(root, 0)
         val target = nodes.firstOrNull { it.isFocused } ?: nodes.firstOrNull { it.isAccessibilityFocused }
-            ?: nodes.lastOrNull() ?: return false
+            ?: return false
+        if (target.text?.isNotBlank()==true && !target.isShowingHintText) return false
         return runCatching {
             val args = Bundle().apply {
                 putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
@@ -962,11 +983,12 @@ class ScreenReaderService : AccessibilityService() {
     }
 
     override fun onInterrupt() {
-        getSharedPreferences("local_screen_context", MODE_PRIVATE).edit()
+        livePrefs().edit()
             .putString("capture_state", "无障碍读取被系统中断").apply()
     }
 
     override fun onDestroy() {
+        if(activeInstance===this) clearCapture(livePrefs(),"无障碍服务已停止")
         destroyed = true
         analysisGeneration++
         idleGeneration++
@@ -976,7 +998,7 @@ class ScreenReaderService : AccessibilityService() {
         analysisJob?.cancel()
         idleJob?.cancel()
         serviceScope.cancel()
-        getSharedPreferences("local_screen_context", MODE_PRIVATE).edit()
+        livePrefs().edit()
             .putBoolean("compose_active", false).putLong("compose_active_at", 0L).apply()
         super.onDestroy()
     }
@@ -986,6 +1008,12 @@ class ScreenReaderService : AccessibilityService() {
         const val ACTION_ANALYSIS_UPDATED = "com.suncli.groksocial.ANALYSIS_UPDATED"
         @Volatile private var activeInstance: ScreenReaderService? = null
 
+        fun verify(expected:String, epoch:Int):Boolean {
+            val s=activeInstance ?: return false
+            if (!ScreenCaptureGate.allowsAnalysis() || expected.isBlank() || epoch!=Cards.epoch) return false
+            s.safeCaptureActiveWindow()
+            return epoch==Cards.epoch && expected==s.livePrefs().getString("latest_text","") && ScreenCaptureGate.allowsAnalysis()
+        }
         fun isConnected(): Boolean = activeInstance?.destroyed == false
         fun currentOcrScope(): CaptureScope? = activeInstance?.ocrScope
         fun currentImageRegion(scope: CaptureScope): Rect? = activeInstance?.let { if (it.ocrScope === scope && ScreenCaptureGate.allowsAnalysis()) it.activeImageRegion?.let(::Rect) else null }
@@ -993,7 +1021,7 @@ class ScreenReaderService : AccessibilityService() {
             val service = activeInstance ?: return
             service.mainHandler.post {
                 if (!ScreenCaptureGate.allowsAnalysis() || service.destroyed || !CaptureScope.accepts(scope, service.ocrScope, frameAt, android.os.SystemClock.elapsedRealtime())) return@post
-                service.getSharedPreferences("local_screen_context", MODE_PRIVATE).edit().putString("latest_visual_evidence", evidence.take(650)).apply()
+                service.livePrefs().edit().putString("latest_visual_evidence", evidence.take(650)).apply()
             }
         }
 
@@ -1001,7 +1029,7 @@ class ScreenReaderService : AccessibilityService() {
             val service = activeInstance ?: return
             service.mainHandler.post {
                 if (service.destroyed) return@post
-                val prefs = service.getSharedPreferences("local_screen_context", MODE_PRIVATE)
+                val prefs = service.livePrefs()
                 if (service.getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == true) {
                     service.clearCapture(prefs, "屏幕已锁定；解锁后自动恢复聊天文字读取")
                     return@post
@@ -1022,7 +1050,7 @@ class ScreenReaderService : AccessibilityService() {
             val service = activeInstance ?: return
             service.mainHandler.post {
                 if (service.destroyed || !ScreenCaptureGate.canRead() || !ScreenCaptureGate.historyPaused) return@post
-                val prefs = service.getSharedPreferences("local_screen_context", MODE_PRIVATE)
+                val prefs = service.livePrefs()
                 if (!prefs.getBoolean("manual_screen_recognition", false)) return@post
                 val target = ChatHistoryStore.Scope(scope.sourcePackage, scope.contact)
                 if (ChatHistoryStore.active() != target) return@post
@@ -1039,7 +1067,7 @@ class ScreenReaderService : AccessibilityService() {
             val service = activeInstance ?: return
             service.mainHandler.post {
                 if (service.destroyed) return@post
-                val prefs = service.getSharedPreferences("local_screen_context", MODE_PRIVATE)
+                val prefs = service.livePrefs()
                 if (!ScreenCaptureGate.allowsAnalysis() || !prefs.getBoolean("manual_screen_recognition", false)) return@post
                 service.safeCaptureActiveWindow()
                 if (!CaptureScope.accepts(scope, service.ocrScope, frameAt, android.os.SystemClock.elapsedRealtime())) return@post
@@ -1105,7 +1133,7 @@ class ScreenReaderService : AccessibilityService() {
             val service = activeInstance ?: return
             service.mainHandler.post {
                 if (service.destroyed) return@post
-                val prefs = service.getSharedPreferences("local_screen_context", MODE_PRIVATE)
+                val prefs = service.livePrefs()
                 val snapshot = prefs.getString("latest_text", "").orEmpty()
                 if (snapshot.isNotBlank()) service.scheduleAnalysis(snapshot, prefs)
             }

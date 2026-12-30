@@ -29,6 +29,7 @@
         <uses-native-library
             android:name="libOpenCL.so"
             android:required="false" />
+        <activity android:name=".v2.StudioActivity" android:exported="false" android:theme="@android:style/Theme.Material.Light.NoActionBar"/>
         <activity android:name=".ChatImageActivity" android:exported="false" />
         <activity
             android:name=".DataBackupActivity"

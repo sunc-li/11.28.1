@@ -1,4 +1,5 @@
 package com.suncli.groksocial.accessibility
+import com.suncli.groksocial.v2.*
 
 import android.app.Activity
 import android.app.Instrumentation
@@ -14,7 +15,7 @@ class CaptureRegressionInstrumentation : Instrumentation() {
     override fun onStart() {
         val result = Bundle()
         val context = targetContext
-        val prefs = context.getSharedPreferences("local_screen_context", 0)
+        val prefs = context.livePrefs()
         fun await(label: String, timeout: Long = 30_000L, predicate: () -> Boolean) {
             val deadline = SystemClock.elapsedRealtime() + timeout
             while (SystemClock.elapsedRealtime() < deadline) {
@@ -50,6 +51,12 @@ class CaptureRegressionInstrumentation : Instrumentation() {
                 }
             }
             awaitLocalReply()
+            check(!context.getSharedPreferences("local_screen_context",0).contains("latest_text"))
+            val oldEpoch=Cards.epoch
+            val oldText=prefs.getString("latest_text","").orEmpty()
+            Cards.bind("fixture")
+            check(!ScreenReaderService.verify(oldText,oldEpoch))
+            Cards.bind("")
             val scope = ScreenReaderService.currentOcrScope() ?: error("no scoped conversation")
             check(scope.lastBubbleBottom > 0 && scope.lastBubbleBottom + 1 < scope.composerTop)
             prefs.edit().putBoolean("manual_screen_recognition",true).apply()

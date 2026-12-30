@@ -1,4 +1,5 @@
 package com.suncli.groksocial.overlay
+import com.suncli.groksocial.v2.*
 
 import android.app.AlertDialog
 import android.app.NotificationChannel
@@ -67,10 +68,53 @@ class OverlayService : Service() {
     private var stageMark: Button? = null
     private var stageCandidate: RelationshipTree.Branch? = null
     private var stageContact = ""
+    private var bindButton: Button? = null
+    private var notice: TextView?=null
+    private fun dialog(title:String,items:List<String>,action:(Int)->Unit){
+        val d=AlertDialog.Builder(this).setTitle(title).setItems(items.toTypedArray()){_,i->action(i)}.setNegativeButton("取消",null).create()
+        d.window?.setType(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY)
+        d.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        runCatching{d.show()}
+    }
+    private fun bindCurrent(){
+        val p=livePrefs()
+        val name=p.getString("contact_display_name","").orEmpty()
+        val pkg=p.getString("source_package","").orEmpty()
+        val epoch=Cards.epoch
+        val matches=Cards.all(this).filter{it.optString("name")==name && it.optString("platform")==pkg}
+        val list=matches.map{it.optString("alias").ifBlank{"无备注"}+" · "+it.optString("id").take(5)}
+        dialog("当前：${name.ifBlank{"未确认"}}",list+listOf("临时会话 · 不绑定","新建独立资料卡","管理资料 / 粘贴 / 练习","本次建议有帮助","复制无原文诊断报告","立即重新识别","用资料卡生成开场")) { i->
+            if(epoch!=Cards.epoch)return@dialog
+            when(i-list.size){
+                1,2->{
+                    setCollapsed(true)
+                    startActivity(Intent(this,StudioActivity::class.java).putExtra("new",i==list.size+1)
+                        .putExtra("name",name).putExtra("platform",pkg).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                }
+                3->if(Cards.bound.isBlank())Toast.makeText(this,"先绑定资料卡",Toast.LENGTH_SHORT).show() else {
+                    Cards.feedback(this,"有帮助",p.getString("latest_analysis","").orEmpty());Toast.makeText(this,"已记入复盘",Toast.LENGTH_SHORT).show()
+                }
+                4->(getSystemService(CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("诊断",Cards.diagnostic(this)))
+                5->{ScreenReaderService.requestCapture();ScreenReaderService.requestReanalysis()}
+                6->{
+                    val a=Cards.current(this)
+                    val topic=a.optString("interests").split("，",",","、","\n").first().trim().take(24)
+                    val v=if(topic.isBlank()) "今天有没有哪件小事让你心情特别好？" else "突然好奇，你是怎么喜欢上${topic}的？"
+                    dialog("点一下复制开场",listOf(v)){if(Cards.epoch==epoch)copyText(v)}
+                }
+                else->{
+                    if(name.isBlank()||Cards.session.isBlank()||!ScreenCaptureGate.allowsAnalysis())return@dialog
+                    Cards.bind(matches.getOrNull(i)?.optString("id").orEmpty())
+                    p.edit().putString("latest_analysis","").putString("idle_openers","").apply()
+                    ScreenReaderService.requestReanalysis()
+                }
+            }
+        }
+    }
 
     private val refresh = object : Runnable {
         override fun run() {
-            val prefs = getSharedPreferences("local_screen_context", MODE_PRIVATE)
+            val prefs = livePrefs()
             val analysis = if (ScreenCaptureGate.allowsAnalysis()) prefs.getString("latest_analysis", "").orEmpty() else ""
             val idle = if (ScreenCaptureGate.allowsAnalysis()) prefs.getString("idle_openers", "").orEmpty() else ""
             val mode = prefs.getString("suggestion_mode", "reply").orEmpty()
@@ -88,7 +132,9 @@ class OverlayService : Service() {
             }
 
             val detectedContact = prefs.getString("contact_display_name", "").orEmpty()
-            val relationship = RelationshipProfile.loadForContact(this@OverlayService, detectedContact)
+            val a=Cards.current(this@OverlayService)
+            bindButton?.text=if(Cards.bound.isBlank())"绑定 / 更多" else "已绑 · "+a.optString("alias").ifBlank{a.optString("name")}.take(4)
+            val relationship = RelationshipProfile.loadForContact(this@OverlayService, Cards.bound).copy(relationStage=Guidance.stages[a.optInt("stage")])
             val visibleContact = detectedContact.ifBlank { "正在识别…" }
             val captureState = if (!ScreenReaderService.isConnected()) "无障碍服务未连接；请在系统设置重新启用 Grok Social 无障碍服务" else prefs.getString("capture_state", "等待读取当前聊天窗口").orEmpty()
             val accessibilityCount = prefs.getInt("accessibility_message_candidates", 0)
@@ -135,11 +181,11 @@ class OverlayService : Service() {
             content?.text = (profileHeader + text + (if (visuals.isNotBlank()) "\n\n" + visuals else "") + (if (playbackState.isNotBlank()) "\n播放语音：" + playbackState else "") + (if (playback.isNotBlank()) "\n转写（归属未确认）：" + playback else "")).take(3800)
             val chat = prefs.getString("latest_text", "").orEmpty()
             val roadmap = RelationshipRoadmap.evaluate(relationship.relationStage, chat)
-            val marks = RelationshipProgressStore.load(this@OverlayService, detectedContact)
+            val marks = RelationshipProgressStore.load(this@OverlayService, Cards.bound)
             val plan = RelationshipTree.plan(roadmap.phase, chat, marks)
             val latestIncoming = chat.lineSequence().lastOrNull { it.startsWith("对方：") || it.startsWith("我：") || it.startsWith("未知：") }.orEmpty()
-            stageCandidate = if (ScreenCaptureGate.allowsAnalysis() && detectedContact.isNotBlank() && latestIncoming.startsWith("对方：")) plan.nextTopic else null
-            stageContact = detectedContact
+            stageCandidate = if (ScreenCaptureGate.allowsAnalysis() && Cards.bound.isNotBlank() && !analysis.contains("风险提醒") && !analysis.contains("停止联系") && !a.optBoolean("paused") && latestIncoming.startsWith("对方：")) plan.nextTopic else null
+            stageContact = Cards.bound
             stageTopicText?.text = if (detectedContact.isBlank()) "关系阶段：联系人未确认"
                 else "关系阶段：${roadmap.step.label} · 讨论进度 ${plan.confirmedCount}/${plan.totalCount}\n" +
                     (stageCandidate?.let { "阶段话题：${it.title}\n要了解：${it.question}\n表达参考：${it.reply}\n下一步：${it.next}" }
@@ -148,15 +194,22 @@ class OverlayService : Service() {
             stageMark?.isEnabled = stageCandidate != null
 
             val source = if (mode == "idle" && idle.isNotBlank()) idle else analysis
-            val suggestionLines = extractSuggestionLines(source)
+            val compact=Cards.db(this@OverlayService).getBoolean("compact",false)
+            val suggestionLines = extractSuggestionLines(source).filter{Guidance.safe(it)}.take(if(compact)1 else 3)
+            val warn=source.lineSequence().firstOrNull{it.startsWith("风险提醒：")}.orEmpty()
+            notice?.text=listOf(warn,if(preview.isBlank())"" else visibleContact+" · "+preview.substringAfterLast('\n').take(60)).filter{it.isNotBlank()}.joinToString("\n")
+            notice?.visibility=if(notice?.text.isNullOrBlank())View.GONE else View.VISIBLE
+            notice?.setTextColor(if(warn.isBlank())0xffcdeee3.toInt() else 0xffffcf83.toInt())
+            content?.visibility=if(compact && suggestionLines.isNotEmpty()) View.GONE else View.VISIBLE
             val title = if (mode == "idle" && idle.isNotBlank()) {
                 "对方超过10秒未发新消息 · 自然延续话题"
             } else {
                 "针对对方最新消息 · 回复建议"
             }
             val suggestionText = suggestionLines.joinToString("\n")
-            if (suggestionText != lastRenderedSuggestions) {
-                lastRenderedSuggestions = suggestionText
+            val renderKey=Cards.epoch.toString()+chat+suggestionText+title+analysis
+            if (renderKey != lastRenderedSuggestions) {
+                lastRenderedSuggestions = renderKey
                 renderSuggestions(suggestionText, inputFocused, title)
             } else updateFillLabels(inputFocused)
             handler.postDelayed(this, 650)
@@ -189,7 +242,7 @@ class OverlayService : Service() {
         val header = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         expandedHeader = header
         val title = TextView(this).apply {
-            text = "军师 · 实时建议"
+            text = "恋语"
             textSize = 13f
             setTextColor(0xFFFFFFFF.toInt())
             setPadding(dp(4), 0, dp(4), 0)
@@ -201,7 +254,7 @@ class OverlayService : Service() {
             text = "纠正归属"; textSize = 10f; minWidth = dp(62); setPadding(0, 0, 0, 0)
             setOnClickListener {
                 if (!ScreenCaptureGate.allowsAnalysis()) return@setOnClickListener
-                val prefs = getSharedPreferences("local_screen_context", MODE_PRIVATE)
+                val prefs = livePrefs()
                 val latestLine = prefs.getString("latest_text", "").orEmpty()
                     .lineSequence().map { it.trim() }.lastOrNull { it.isNotBlank() }.orEmpty()
                 val message = when {
@@ -250,11 +303,11 @@ class OverlayService : Service() {
         }
         header.addView(correctionButton, LinearLayout.LayoutParams(dp(62), dp(36)))
         screenRecognitionButton = Button(this).apply {
-            text = if (getSharedPreferences("local_screen_context", MODE_PRIVATE)
+            text = if (livePrefs()
                     .getBoolean("manual_screen_recognition", false)) "关闭截图识别" else "开启截图识别"
             textSize = 10f; minWidth = dp(70); setPadding(0, 0, 0, 0)
             setOnClickListener {
-                val prefs = getSharedPreferences("local_screen_context", MODE_PRIVATE)
+                val prefs = livePrefs()
                 val active = prefs.getBoolean("manual_screen_recognition", false)
                 if (active) {
                     prefs.edit().putBoolean("manual_screen_recognition", false)
@@ -295,7 +348,7 @@ class OverlayService : Service() {
             text = "语音问军师"
             textSize = 12f
             setOnClickListener {
-                val prefs = getSharedPreferences("local_screen_context", MODE_PRIVATE)
+                val prefs = livePrefs()
                 val launch = Intent(this@OverlayService, com.suncli.groksocial.RelationshipCoachActivity::class.java)
                     .putExtra(com.suncli.groksocial.RelationshipCoachActivity.EXTRA_CURRENT_CHAT, true)
                     .putExtra(com.suncli.groksocial.RelationshipCoachActivity.EXTRA_CONTACT,
@@ -318,7 +371,7 @@ class OverlayService : Service() {
         captureToggle = Button(this).apply {
             textSize = 10f; setPadding(0,0,0,0); text = "开启聊天识别"
             setOnClickListener {
-                val prefs = getSharedPreferences("local_screen_context", MODE_PRIVATE)
+                val prefs = livePrefs()
                 if (ScreenCaptureGate.enabled) {
                     ScreenCaptureGate.disable()
                     prefs.edit().putBoolean("manual_screen_recognition", false)
@@ -344,7 +397,7 @@ class OverlayService : Service() {
         historyToggle = Button(this).apply {
             text = "开始历史整理"; textSize = 10f
             setOnClickListener {
-                val p = getSharedPreferences("local_screen_context", MODE_PRIVATE)
+                val p = livePrefs()
                 if (ChatHistoryStore.active() != null) {
                     ChatHistoryStore.stop()
                     ScreenReaderService.requestCapture()
@@ -369,7 +422,23 @@ class OverlayService : Service() {
             text = "回到最新消息后恢复"; textSize = 10f; visibility = View.GONE
             setOnClickListener { ScreenCaptureGate.resumeLive(); ScreenReaderService.requestCapture() }
         }
-        body!!.addView(historyToggle, LinearLayout.LayoutParams(-1,dp(32)))
+        val quick=LinearLayout(this)
+        bindButton=Button(this).apply {text="绑定 / 更多";textSize=11f;setPadding(0,0,0,0);setOnClickListener{bindCurrent()}}
+        val tone=Button(this).apply{
+            textSize=11f;setPadding(0,0,0,0)
+            text=Guidance.levels[Cards.db(this@OverlayService).getInt("scale",1)]
+            setOnClickListener{
+                dialog("切换表达尺度",Guidance.levels){i->
+                    Cards.db(this@OverlayService).edit().putInt("scale",i).apply()
+                    text=Guidance.levels[i]
+                    livePrefs().edit().putString("latest_analysis","").putString("idle_openers","").apply()
+                    ScreenReaderService.requestReanalysis()
+                }
+            }
+        }
+        historyToggle?.setPadding(0,0,0,0)
+        listOf(bindButton,tone,historyToggle).forEach{quick.addView(it,LinearLayout.LayoutParams(0,dp(36),1f))}
+        body!!.addView(quick)
         body!!.addView(resumeButton, LinearLayout.LayoutParams(-1,dp(32)))
         val hint = TextView(this).apply {
             text = "面板外可直接操作底层应用 · 拖右下角可调整大小"
@@ -386,6 +455,8 @@ class OverlayService : Service() {
         }
         
         suggestions = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        notice=TextView(this).apply{textSize=13f;setPadding(dp(5),dp(4),dp(5),dp(4))}
+        scrollContent.addView(notice)
         scrollContent.addView(suggestions)
         scrollContent.addView(content)
         stageTopicText = TextView(this).apply {
@@ -397,7 +468,7 @@ class OverlayService : Service() {
             text = "复制阶段话题"; textSize = 10f; isEnabled = false
             setOnClickListener {
                 val branch = stageCandidate ?: return@setOnClickListener
-                val current = getSharedPreferences("local_screen_context", MODE_PRIVATE).getString("contact_display_name", "")
+                val current = Cards.bound
                 if (current != stageContact || stageContact.isBlank()) return@setOnClickListener
                 (getSystemService(CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("阶段话题", branch.reply))
                 Toast.makeText(this@OverlayService, "已复制参考表达，按真实情况发送", Toast.LENGTH_SHORT).show()
@@ -407,7 +478,7 @@ class OverlayService : Service() {
             text = "标记已聊清"; textSize = 10f; isEnabled = false
             setOnClickListener {
                 val branch = stageCandidate ?: return@setOnClickListener
-                val current = getSharedPreferences("local_screen_context", MODE_PRIVATE).getString("contact_display_name", "")
+                val current = Cards.bound
                 if (current != stageContact || stageContact.isBlank()) return@setOnClickListener
                 runCatching { RelationshipProgressStore.mark(this@OverlayService, stageContact, branch.id, true) }
                     .onSuccess { Toast.makeText(this@OverlayService, "已记录讨论进度；未确认关系", Toast.LENGTH_SHORT).show() }
@@ -426,7 +497,7 @@ class OverlayService : Service() {
         val playbackStart = Button(this).apply {
             text = "转写播放语音"; textSize = 10f
             setOnClickListener {
-                val p = getSharedPreferences("local_screen_context", MODE_PRIVATE)
+                val p = livePrefs()
                 if (!ScreenCaptureGate.allowsAnalysis() || !p.getBoolean("manual_screen_recognition",false)) {
                     Toast.makeText(this@OverlayService,"请先开启聊天与截图识别",Toast.LENGTH_SHORT).show();return@setOnClickListener
                 }
@@ -439,7 +510,7 @@ class OverlayService : Service() {
         val playbackStop = Button(this).apply {
             text = "停止转写"; textSize = 10f
             setOnClickListener {
-                if (getSharedPreferences("local_screen_context",MODE_PRIVATE).getBoolean("manual_screen_recognition",false))
+                if (livePrefs().getBoolean("manual_screen_recognition",false))
                     startService(Intent(this@OverlayService,com.suncli.groksocial.capture.ScreenOcrService::class.java).apply { action = com.suncli.groksocial.capture.ScreenOcrService.ACTION_PLAYBACK_STOP })
             }
         }
@@ -464,7 +535,7 @@ class OverlayService : Service() {
         val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY else WindowManager.LayoutParams.TYPE_PHONE
         val initialWidth = (screenWidth * 0.88f).toInt().coerceAtMost(screenWidth - dp(16))
-        val initialHeight = dp(394).coerceAtMost((screenHeight * 0.48f).toInt())
+        val initialHeight = dp(440).coerceAtMost((screenHeight * 0.55f).toInt())
         expandedHeight = initialHeight
         val lp = WindowManager.LayoutParams(
             initialWidth, initialHeight, type,
@@ -482,7 +553,7 @@ class OverlayService : Service() {
         panel = root
         try {
             windowManager?.addView(root, lp)
-            getSharedPreferences("local_screen_context", MODE_PRIVATE).edit().putString("overlay_state", "running").apply()
+            livePrefs().edit().putString("overlay_state", "running").apply()
             // An explicit projection grant may precede overlay creation.
             if (ScreenCaptureGate.enabled) {
                 ScreenCaptureGate.setExpanded(true)
@@ -491,7 +562,7 @@ class OverlayService : Service() {
         } catch (error: Exception) {
             Log.e("GrokSocial", "Unable to attach overlay window", error)
             panel = null
-            getSharedPreferences("local_screen_context", MODE_PRIVATE).edit()
+            livePrefs().edit()
                 .putString("overlay_state", "error: ${error.javaClass.simpleName}: ${error.message}").apply()
             stopSelf(); return
         }
@@ -584,23 +655,33 @@ class OverlayService : Service() {
             setPadding(0, (4 * density).toInt(), 0, (2 * density).toInt())
         }
         container.addView(title)
-        lines.forEach { line ->
+        val expected=livePrefs().getString("latest_text","").orEmpty()
+        val epoch=Cards.epoch
+        val why=livePrefs().getString("latest_analysis","").orEmpty().lineSequence().firstOrNull{it.startsWith("一句话拆解：")}?.substringAfter("：").orEmpty()
+        fun valid():Boolean {
+            if(ScreenReaderService.verify(expected,epoch))return true
+            Toast.makeText(this,"会话已变化，请查看最新建议",Toast.LENGTH_SHORT).show()
+            return false
+        }
+        lines.forEachIndexed { index,line ->
             val message = line.removePrefix("•").removePrefix("-").trim()
             val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
             val text = TextView(this).apply {
-                this.text = message; textSize = 11f; setTextColor(0xFFFFFFFF.toInt())
+                this.text = message; textSize = if(index==0)16f else 13f;
+                setOnClickListener{if(valid())copyText(message)} setTextColor(0xFFFFFFFF.toInt())
                 maxLines = 3; setPadding(0, (3 * density).toInt(), (4 * density).toInt(), (3 * density).toInt())
             }
             row.addView(text, LinearLayout.LayoutParams(0, -2, 1f))
             val copy = Button(this).apply {
                 this.text = "复制"; textSize = 10f; minWidth = (48 * density).toInt(); setPadding(0, 0, 0, 0)
-                setOnClickListener { copyText(message) }
+                setOnClickListener { if(valid())copyText(message) }
             }
             row.addView(copy)
             val fill = Button(this).apply {
                 this.text = if (inputFocused) "填入" else "复制后粘贴"
                 textSize = 10f; minWidth = (62 * density).toInt(); setPadding(0, 0, 0, 0)
                 setOnClickListener {
+                    if(!valid())return@setOnClickListener
                     val ok = ScreenReaderService.fillFocusedInput(this@OverlayService, message)
                     if (!ok) copyText(message)
                     else Toast.makeText(this@OverlayService, "已尝试填入输入框；请检查后自行发送", Toast.LENGTH_SHORT).show()
@@ -608,6 +689,7 @@ class OverlayService : Service() {
             }
             row.addView(fill)
             container.addView(row)
+            if(index==0 && why.isNotBlank()) container.addView(TextView(this).apply{text="为什么 · "+why.take(90);textSize=12f;setTextColor(0xffcce9df.toInt())})
         }
     }
 
@@ -621,6 +703,7 @@ class OverlayService : Service() {
     }
 
     private fun copyText(value: String) {
+        Cards.feedback(this,"复制",value)
         val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
         clipboard.setPrimaryClip(ClipData.newPlainText("Grok Social 回复建议", value))
         Toast.makeText(this, "已复制，可以粘贴到聊天输入框", Toast.LENGTH_SHORT).show()
@@ -649,7 +732,7 @@ class OverlayService : Service() {
         stopService(Intent(this, com.suncli.groksocial.capture.ScreenOcrService::class.java))
         panel?.let { view -> runCatching { windowManager?.removeView(view) } }
         panel = null; content = null; body = null; suggestions = null; screenRecognitionButton = null; mascot = null; collapseButtonView = null; params = null; windowManager = null
-        getSharedPreferences("local_screen_context", MODE_PRIVATE).edit()
+        livePrefs().edit()
             .putString("overlay_state", "stopped").apply()
         stopForeground(STOP_FOREGROUND_REMOVE)
         super.onDestroy()

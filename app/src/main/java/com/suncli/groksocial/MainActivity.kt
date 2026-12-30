@@ -1,4 +1,5 @@
 package com.suncli.groksocial
+import com.suncli.groksocial.v2.*
 
 import android.Manifest
 import android.content.ComponentName
@@ -108,7 +109,7 @@ private fun GrokSocialApp(requestScreenCapture: Boolean = false) {
     var deepSeekKeyInput by remember { mutableStateOf("") }
     var hasDeepSeekKey by remember { mutableStateOf(DeepSeekSettings.hasKey(context)) }
     var usageSnapshot by remember { mutableStateOf(DeepSeekUsage.snapshot(context)) }
-    var cloudEnabled by remember { mutableStateOf(context.getSharedPreferences("local_screen_context", 0).getBoolean("deepseek_enabled", false)) }
+    var cloudEnabled by remember { mutableStateOf(context.livePrefs().getBoolean("deepseek_enabled", false)) }
     var selectedSection by remember { mutableStateOf("home") }
     val runtimeSnapshot by LocalModelRuntime.state.collectAsState()
     var modelImportStatus by remember { mutableStateOf("正在检查内置离线模型；不联网、不需要 API Key") }
@@ -210,7 +211,7 @@ private fun GrokSocialApp(requestScreenCapture: Boolean = false) {
                 putExtra(ScreenOcrService.EXTRA_RESULT_CODE, result.resultCode)
                 putExtra(ScreenOcrService.EXTRA_RESULT_DATA, result.data)
             }
-            context.getSharedPreferences("local_screen_context", 0).edit()
+            context.livePrefs().edit()
                 .putBoolean("manual_screen_recognition", true)
                 .putBoolean("ocr_reauthorization_needed", false)
                 .putString("ocr_state", "正在启动已授权的截图识别").apply()
@@ -218,7 +219,7 @@ private fun GrokSocialApp(requestScreenCapture: Boolean = false) {
             else context.startService(captureIntent)
             status = "屏幕 OCR 已获系统授权，正在持续识别；悬浮窗保持运行"
         } else {
-            context.getSharedPreferences("local_screen_context", 0).edit()
+            context.livePrefs().edit()
                 .putBoolean("manual_screen_recognition", false)
                 .putBoolean("ocr_reauthorization_needed", false)
                 .putString("ocr_state", "你取消了截图授权，OCR 未启动").apply()
@@ -234,7 +235,7 @@ private fun GrokSocialApp(requestScreenCapture: Boolean = false) {
 
     fun refreshLocalData() {
         usageSnapshot = DeepSeekUsage.snapshot(context)
-        val prefs = context.getSharedPreferences("local_screen_context", 0)
+        val prefs = context.livePrefs()
         analysis = prefs.getString("latest_analysis", "").orEmpty()
         screenText = prefs.getString("latest_text", "").orEmpty()
         ocrText = prefs.getString("latest_ocr_text", "").orEmpty()
@@ -316,7 +317,7 @@ private fun GrokSocialApp(requestScreenCapture: Boolean = false) {
                 modifier = Modifier.fillMaxSize().padding(padding).padding(18.dp).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Text("Grok Social", style = MaterialTheme.typography.headlineMedium)
+                Text("恋语军师 · Grok Social", style = MaterialTheme.typography.headlineMedium)
                 ThinkingCloud(thinking = runtimeSnapshot.status == LocalModelRuntime.Status.GENERATING || runtimeSnapshot.status == LocalModelRuntime.Status.LOADING, label = runtimeSnapshot.message)
                 Text("悬浮式实时聊天分析助手", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
@@ -334,7 +335,9 @@ private fun GrokSocialApp(requestScreenCapture: Boolean = false) {
                     "home" -> {
                         Card(Modifier.fillMaxWidth()) {
                             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                Text("功能中心", style = MaterialTheme.typography.titleLarge)
+                                Text("今天想怎么聊？", style = MaterialTheme.typography.titleLarge)
+                                Button(onClick = { context.startActivity(Intent(context, StudioActivity::class.java)) }, modifier = Modifier.fillMaxWidth()) { Text("恋语工作台 · 对象 / 尺度 / 粘贴练习 / 诊断") }
+                                OutlinedButton(onClick = { context.startActivity(Intent(context, ChatImageActivity::class.java)) },modifier=Modifier.fillMaxWidth()){Text("从相册识别聊天截图")}
                                 Text("读取到聊天文字后会自动进行本机分析；只有你主动开启 DeepSeek 云端分析，且聊天输入框聚焦、系统键盘显示时，才会发送上下文。浏览屏幕、切换页面和闲置等待不会触发云端请求。")
                                 Text(status, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 Button(onClick = { selectedSection = "floating" }, modifier = Modifier.fillMaxWidth()) { Text("悬浮助手与权限设置") }
@@ -443,14 +446,14 @@ private fun GrokSocialApp(requestScreenCapture: Boolean = false) {
                                         if (enabled && !hasDeepSeekKey) status = "请先保存 DeepSeek API Key"
                                         else {
                                             cloudEnabled = enabled
-                                            context.getSharedPreferences("local_screen_context", 0).edit()
+                                            context.livePrefs().edit()
                                                 .putBoolean("deepseek_enabled", enabled).apply()
                                             status = if (enabled) "云端分析已开启，但仅在聊天输入框和键盘同时显示时调用" else "已关闭云端分析，恢复本机处理"
                                         }
                                     })
                                 }
                                 OutlinedButton(onClick = {
-                                    context.getSharedPreferences("local_screen_context", 0).edit()
+                                    context.livePrefs().edit()
                                         .putBoolean("deepseek_enabled", false)
                                         .putBoolean("compose_active", false).apply()
                                     DeepSeekSettings.clear(context)
@@ -467,7 +470,7 @@ private fun GrokSocialApp(requestScreenCapture: Boolean = false) {
                                 Text("无障碍读取在本机进行；它不会因为每两秒检查一次窗口就调用 DeepSeek。")
                                 Button(onClick = {
                                     context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                                }, modifier = Modifier.fillMaxWidth()) { Text("1. 开启 Grok Social 聊天文字读取") }
+                                }, modifier = Modifier.fillMaxWidth()) { Text("1. 开启 恋语军师 聊天文字读取") }
                                 OutlinedButton(onClick = {
                                     context.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                                 }, modifier = Modifier.fillMaxWidth()) { Text("2. 允许显示在其他应用上层") }
@@ -476,7 +479,7 @@ private fun GrokSocialApp(requestScreenCapture: Boolean = false) {
                                         !modelReady -> status = "本机规则分析尚未就绪"
                                         !Settings.canDrawOverlays(context) -> status = "请先允许显示在其他应用上层"
                                         !isScreenReaderEnabled(context) -> {
-                                            status = "请先启用 Grok Social 聊天文字读取"
+                                            status = "请先启用 恋语军师 聊天文字读取"
                                             context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                                         }
                                         else -> {
@@ -502,7 +505,7 @@ private fun GrokSocialApp(requestScreenCapture: Boolean = false) {
                                 OutlinedButton(onClick = { screenCaptureLauncher.launch(displayCaptureIntent()) },
                                     modifier = Modifier.fillMaxWidth()) { Text("授权整屏 OCR（可选，仅支持前台聊天）") }
                                 OutlinedButton(onClick = {
-                                    context.getSharedPreferences("local_screen_context", 0).edit()
+                                    context.livePrefs().edit()
                                         .putBoolean("manual_screen_recognition", false)
                                         .putBoolean("ocr_reauthorization_needed", false)
                                         .putString("ocr_state", "你已手动关闭屏幕识别；无障碍识别独立运行").apply()
@@ -534,7 +537,7 @@ private fun GrokSocialApp(requestScreenCapture: Boolean = false) {
                                 Text("屏幕 OCR：$ocrState")
                                 Text("实时语音：$speechState")
                                 Text("悬浮窗：$overlayState")
-                                Text("当前输入框：${if (context.getSharedPreferences("local_screen_context", 0).getBoolean("compose_active", false)) "已聚焦且键盘显示" else "未打开，不会调用云端"}")
+                                Text("当前输入框：${if (context.livePrefs().getBoolean("compose_active", false)) "已聚焦且键盘显示" else "未打开，不会调用云端"}")
                                 Text("最近分析：")
                                 Text(analysis.ifBlank { "尚未收到分析结果。" })
                             }
@@ -545,7 +548,7 @@ private fun GrokSocialApp(requestScreenCapture: Boolean = false) {
                                 Text(screenText.ifBlank { "尚未识别到文字。" })
                                 Text("最近 OCR：$ocrText", color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 OutlinedButton(onClick = {
-                                    context.getSharedPreferences("local_screen_context", 0).edit().clear().apply()
+                                    context.livePrefs().edit().clear().apply()
                                     analysis = ""; screenText = ""; ocrText = ""
                                 }) { Text("清除本机屏幕内容") }
                             }
