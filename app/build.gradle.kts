@@ -19,6 +19,7 @@ android {
         applicationId = "com.suncli.groksocial"
         minSdk = 26
         targetSdk = 35
+        testInstrumentationRunner = "com.suncli.groksocial.accessibility.CaptureRegressionInstrumentation"
         versionCode = 35
         versionName = "0.9.25"
     }

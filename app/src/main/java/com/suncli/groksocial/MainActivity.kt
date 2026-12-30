@@ -11,6 +11,7 @@ import android.os.Bundle
 import android.os.Build
 import android.provider.Settings
 import android.media.projection.MediaProjectionManager
+import android.media.projection.MediaProjectionConfig
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
@@ -183,6 +184,11 @@ private fun GrokSocialApp(requestScreenCapture: Boolean = false) {
     val projectionManager = remember {
         context.getSystemService(android.content.Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
     }
+    // Ask for explicit display consent because OCR follows physical display coordinates.
+    fun displayCaptureIntent(): Intent =
+        if (Build.VERSION.SDK_INT >= 34)
+            projectionManager.createScreenCaptureIntent(MediaProjectionConfig.createConfigForDefaultDisplay())
+        else projectionManager.createScreenCaptureIntent()
     val microphonePermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
@@ -223,7 +229,7 @@ private fun GrokSocialApp(requestScreenCapture: Boolean = false) {
     }
 
     LaunchedEffect(requestScreenCapture) {
-        if (requestScreenCapture) screenCaptureLauncher.launch(projectionManager.createScreenCaptureIntent())
+        if (requestScreenCapture) screenCaptureLauncher.launch(displayCaptureIntent())
     }
 
     fun refreshLocalData() {
@@ -493,8 +499,8 @@ private fun GrokSocialApp(requestScreenCapture: Boolean = false) {
                                     context.stopService(Intent(context, LiveSpeechService::class.java))
                                     status = "实时语音识别已停止"
                                 }, modifier = Modifier.fillMaxWidth()) { Text("停止麦克风监听") }
-                                OutlinedButton(onClick = { screenCaptureLauncher.launch(projectionManager.createScreenCaptureIntent()) },
-                                    modifier = Modifier.fillMaxWidth()) { Text("授权屏幕 OCR（可选）") }
+                                OutlinedButton(onClick = { screenCaptureLauncher.launch(displayCaptureIntent()) },
+                                    modifier = Modifier.fillMaxWidth()) { Text("授权整屏 OCR（可选，仅支持前台聊天）") }
                                 OutlinedButton(onClick = {
                                     context.getSharedPreferences("local_screen_context", 0).edit()
                                         .putBoolean("manual_screen_recognition", false)

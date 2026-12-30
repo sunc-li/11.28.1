@@ -1,0 +1,66 @@
+package com.suncli.groksocial.accessibility
+
+import android.app.Activity
+import android.app.Instrumentation
+import android.content.Intent
+import android.content.ComponentName
+import android.os.Bundle
+import android.os.SystemClock
+
+/** Runs only in the CI test APK; accesses a synthetic conversation, never real chat data. */
+class CaptureRegressionInstrumentation : Instrumentation() {
+    override fun onCreate(arguments: Bundle?) { super.onCreate(arguments); start() }
+
+    override fun onStart() {
+        val result = Bundle()
+        val context = targetContext
+        val prefs = context.getSharedPreferences("local_screen_context", 0)
+        fun await(label: String, timeout: Long = 30_000L, predicate: () -> Boolean) {
+            val deadline = SystemClock.elapsedRealtime() + timeout
+            while (SystemClock.elapsedRealtime() < deadline) {
+                if (predicate()) return
+                SystemClock.sleep(300)
+            }
+            error(label + "; status=" + prefs.getString("capture_state", "") +
+                "; AA=" + prefs.getInt("accessibility_message_candidates", 0))
+        }
+        fun fixture(hidden: Boolean = false, search: Boolean = false) {
+            context.startActivity(Intent().setComponent(ComponentName("com.tencent.mm", "com.tencent.mm.FixtureActivity"))
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                .putExtra("hiddenComposer", hidden).putExtra("search", search))
+            SystemClock.sleep(1200)
+            ScreenReaderService.requestCapture()
+        }
+        try {
+            await("accessibility service never connected") { ScreenReaderService.isConnected() }
+            ScreenCaptureGate.enable()
+            ScreenCaptureGate.setExpanded(true)
+            fixture()
+            await("normal synthetic conversation was not read") {
+                prefs.getString("latest_text", "").orEmpty().contains("晚饭想吃火锅吗") &&
+                prefs.getInt("accessibility_message_candidates", 0) >= 2 &&
+                prefs.getString("contact_display_name", "") == "甲"
+            }
+            fixture(search = true)
+            await("search page did not clear previous conversation") {
+                prefs.getString("latest_text", "").isNullOrBlank() &&
+                prefs.getInt("accessibility_message_candidates", 0) == 0
+            }
+            fixture(hidden = true)
+            await("hidden composer conversation was not recovered") {
+                prefs.getString("latest_text", "").orEmpty().contains("晚饭想吃火锅吗") &&
+                prefs.getInt("accessibility_message_candidates", 0) >= 2
+            }
+            ScreenCaptureGate.disable()
+            ScreenReaderService.requestCapture()
+            await("manual stop did not clear captured text") {
+                prefs.getString("latest_text", "").isNullOrBlank()
+            }
+            result.putString("stream", "\nCAPTURE_REGRESSION_PASS: normal chat, one-character contact, search rejection, hidden composer, manual stop\n")
+            finish(Activity.RESULT_OK, result)
+        } catch (t: Throwable) {
+            result.putString("stream", "\nCAPTURE_REGRESSION_FAIL: " + t.message + "\n")
+            finish(Activity.RESULT_CANCELED, result)
+        } finally { ScreenCaptureGate.disable() }
+    }
+}

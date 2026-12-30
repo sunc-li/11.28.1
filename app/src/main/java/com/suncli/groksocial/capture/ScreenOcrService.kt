@@ -69,6 +69,7 @@ class ScreenOcrService : Service() {
     @Volatile private var destroying = false
     @Volatile private var stoppedBySystem = false
     private var startupFailed = false
+    @Volatile private var captureGeometryMatches = true
     private val recognizer by lazy {
         TextRecognition.getClient(ChineseTextRecognizerOptions.Builder().build())
     }
@@ -195,6 +196,7 @@ class ScreenOcrService : Service() {
         imageReader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2)
         imageReader!!.setOnImageAvailableListener({ reader ->
             val image = reader.acquireLatestImage() ?: return@setOnImageAvailableListener
+            if (!captureGeometryMatches) { image.close(); return@setOnImageAvailableListener }
             val scanning = ScreenCaptureGate.historyPaused && ChatHistoryStore.active() != null
             if (!ScreenCaptureGate.canRead() || (ScreenCaptureGate.historyPaused && !scanning)) { image.close(); return@setOnImageAvailableListener }
             if (System.currentTimeMillis() - lastOcrAt < 900L || !processing.compareAndSet(false, true)) { image.close(); return@setOnImageAvailableListener }
@@ -239,7 +241,7 @@ class ScreenOcrService : Service() {
                 }
                 recognizer.process(InputImage.fromBitmap(bitmap, 0))
                     .addOnSuccessListener { result ->
-                        if (destroying || stoppedBySystem) return@addOnSuccessListener
+                        if (destroying || stoppedBySystem || !captureGeometryMatches) return@addOnSuccessListener
                         val screenWidth = width
                         val screenHeight = height
                         val allLines = result.textBlocks.flatMap { it.lines }
@@ -284,6 +286,16 @@ class ScreenOcrService : Service() {
             }
         }, handler)
         projection?.registerCallback(object : MediaProjection.Callback() {
+            // OEMs may still return a single-app projection or a resized surface.
+            // Never attribute its pixels to a different active chat or use stale geometry.
+            override fun onCapturedContentResize(contentWidth: Int, contentHeight: Int) {
+                captureGeometryMatches = contentWidth == width && contentHeight == height
+                if (!captureGeometryMatches) {
+                    getSharedPreferences("local_screen_context", MODE_PRIVATE).edit()
+                        .putString("ocr_state", "截图范围与整屏尺寸不一致；请停止截图并重新授权整屏").apply()
+                    ScreenReaderService.invalidateOcr()
+                }
+            }
             override fun onStop() {
                 if (destroying) return
                 stoppedBySystem = true

@@ -68,7 +68,7 @@ jobs:
           GROK_SIGNING_STORE_PASSWORD: ${{ secrets.GROK_SIGNING_STORE_PASSWORD }}
           GROK_SIGNING_KEY_ALIAS: ${{ secrets.GROK_SIGNING_KEY_ALIAS }}
           GROK_SIGNING_KEY_PASSWORD: ${{ secrets.GROK_SIGNING_KEY_PASSWORD }}
-        run: gradle --no-daemon :app:assembleDebug
+        run: gradle --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest
       - name: Verify packaged offline weights
         run: |
           unzip -l app/build/outputs/apk/debug/app-arm64-v8a-debug.apk | grep -F 'assets/models/qwen3_0.6b_nothink_q4_block32_ekv1280.litertlm'
@@ -107,17 +107,30 @@ jobs:
           path: app/build/outputs/apk/debug/app-x86_64-debug.apk
           if-no-files-found: error
 
+      - name: Upload regression instrumentation candidate
+        uses: actions/upload-artifact@v4
+        with:
+          name: grok-social-capture-test
+          path: app/build/outputs/apk/androidTest/debug/*.apk
+          if-no-files-found: error
+
   smoke:
     needs: build
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 18
     steps:
+      - uses: actions/checkout@v4
       - name: Download verified candidate
         uses: actions/download-artifact@v4
         with:
           name: grok-social-x86_64-smoke-apk
           path: smoke-apk
-      - name: Android 35 emulator launch smoke (no private data)
+      - name: Download regression instrumentation
+        uses: actions/download-artifact@v4
+        with:
+          name: grok-social-capture-test
+          path: capture-test-apk
+      - name: Android 35 emulator launch and capture regression (synthetic data only)
         shell: bash
         run: |
           set -euo pipefail
@@ -169,3 +182,24 @@ jobs:
           test "$found" = "1"
           adb shell pidof com.suncli.groksocial
           echo "SMOKE_PASS: Android 35 emulator installed APK, launched main screen, UI text verified. Not OPPO validation."
+          # Build an isolated synthetic WeChat-shaped fixture. No production app, account, or data.
+          BT="$(find "$ANDROID_HOME/build-tools" -name aapt2 -type f | sort -V | tail -1 | xargs dirname)"
+          SDK_JAR="$ANDROID_HOME/platforms/android-35/android.jar"
+          mkdir -p "$RUNNER_TEMP/grok-fixture/classes" "$RUNNER_TEMP/grok-fixture/dex"
+          FIX="$RUNNER_TEMP/grok-fixture"
+          "$BT/aapt2" link -I "$SDK_JAR" --manifest ci/chat-fixture/AndroidManifest.xml -o "$FIX/unsigned.apk"
+          javac -source 8 -target 8 -cp "$SDK_JAR" -d "$FIX/classes" ci/chat-fixture/FixtureActivity.java
+          "$BT/d8" --lib "$SDK_JAR" --min-api 26 --output "$FIX/dex" "$FIX/classes/com/tencent/mm/FixtureActivity.class"
+          zip -j "$FIX/unsigned.apk" "$FIX/dex/classes.dex"
+          "$BT/zipalign" -p 4 "$FIX/unsigned.apk" "$FIX/aligned.apk"
+          keytool -genkeypair -keystore "$FIX/test.jks" -storepass fixture-test -keypass fixture-test -alias fixture -dname "CN=CI Synthetic Fixture" -keyalg RSA -keysize 2048 -validity 2
+          "$BT/apksigner" sign --ks "$FIX/test.jks" --ks-pass pass:fixture-test --key-pass pass:fixture-test --out "$FIX/fixture.apk" "$FIX/aligned.apk"
+          adb install "$FIX/fixture.apk"
+          TEST_APK="$(find capture-test-apk -name "*.apk" | grep -E "x86_64|app-debug-androidTest.apk|app-debug-androidTest" | head -1 || true)"
+          if [[ -z "$TEST_APK" ]]; then TEST_APK="$(find capture-test-apk -name "*.apk" | head -1)"; fi
+          test -f "$TEST_APK"
+          adb install -r "$TEST_APK"
+          adb shell settings put secure enabled_accessibility_services com.suncli.groksocial/com.suncli.groksocial.accessibility.ScreenReaderService
+          adb shell settings put secure accessibility_enabled 1
+          adb shell am instrument -w -r com.suncli.groksocial.test/com.suncli.groksocial.accessibility.CaptureRegressionInstrumentation | tee "$FIX/capture-result.log"
+          grep -F "CAPTURE_REGRESSION_PASS" "$FIX/capture-result.log"
