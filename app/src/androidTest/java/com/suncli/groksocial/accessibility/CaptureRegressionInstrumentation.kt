@@ -41,6 +41,15 @@ class CaptureRegressionInstrumentation : Instrumentation() {
                 prefs.getInt("accessibility_message_candidates", 0) >= 2 &&
                 prefs.getString("contact_display_name", "") == "甲"
             }
+            fun awaitLocalReply() {
+                await("latest incoming bubble did not yield a usable local reply") {
+                    val chat = prefs.getString("latest_text", "").orEmpty()
+                    val reply = prefs.getString("latest_analysis", "").orEmpty()
+                    chat.trim().endsWith("对方：晚饭想吃火锅吗") &&
+                        com.suncli.groksocial.ai.CoachReplyContract.replyOptions(reply).any { it.isNotBlank() }
+                }
+            }
+            awaitLocalReply()
             fixture(search = true)
             await("search page did not clear previous conversation") {
                 prefs.getString("latest_text", "").isNullOrBlank() &&
@@ -51,12 +60,13 @@ class CaptureRegressionInstrumentation : Instrumentation() {
                 prefs.getString("latest_text", "").orEmpty().contains("晚饭想吃火锅吗") &&
                 prefs.getInt("accessibility_message_candidates", 0) >= 2
             }
+            awaitLocalReply()
             ScreenCaptureGate.disable()
             ScreenReaderService.requestCapture()
             await("manual stop did not clear captured text") {
                 prefs.getString("latest_text", "").isNullOrBlank()
             }
-            result.putString("stream", "\nCAPTURE_REGRESSION_PASS: normal chat, one-character contact, search rejection, hidden composer, manual stop\n")
+            result.putString("stream", "\nCAPTURE_REGRESSION_PASS: local reply options, normal chat, one-character contact, search rejection, hidden composer, manual stop\n")
             finish(Activity.RESULT_OK, result)
         } catch (t: Throwable) {
             result.putString("stream", "\nCAPTURE_REGRESSION_FAIL: " + t.message + "\n")
