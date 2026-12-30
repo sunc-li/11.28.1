@@ -210,7 +210,7 @@ jobs:
           adb shell am instrument -w -r com.suncli.groksocial.test/com.suncli.groksocial.accessibility.CaptureRegressionInstrumentation > "$FIX/capture-result.log" 2>&1 &
           TEST_PID=$!
           sleep 4
-          adb shell settings put secure enabled_accessibility_services ""
+          adb shell settings delete secure enabled_accessibility_services
           sleep 1
           adb shell settings put secure enabled_accessibility_services com.suncli.groksocial/com.suncli.groksocial.accessibility.ScreenReaderService
           adb shell settings put secure accessibility_enabled 1
