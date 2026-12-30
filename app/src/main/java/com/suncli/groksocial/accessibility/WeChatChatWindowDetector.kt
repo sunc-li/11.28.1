@@ -9,7 +9,9 @@ object WeChatChatWindowDetector {
         val hasChatToolbar: Boolean = false,
         val keyboardVisible: Boolean = false,
         val hasMessageSemantics: Boolean = false,
-        val hasSearchField: Boolean = false
+        val hasSearchField: Boolean = false,
+        val hasConversationInfo: Boolean = false,
+        val hasAnyChatControl: Boolean = false
     )
 
     data class Decision(val isConversation: Boolean, val reason: String)
@@ -26,9 +28,9 @@ object WeChatChatWindowDetector {
     fun toolbarRole(label: String): String? {
         val text = label.trim().replace(" ", "")
         return when (text) {
-            "切换到按住说话", "切换到语音", "切换到键盘", "切换到文字输入", "按住说话", "语音输入" -> "voice"
-            "表情", "表情面板", "打开表情", "关闭表情" -> "emoji"
-            "+", "＋", "更多功能", "添加附件" -> "more"
+            "切换到按住说话", "切换到语音", "切换到语音输入", "切换到文本输入", "切换到键盘", "切换到文字输入", "按住说话", "语音输入" -> "voice"
+            "表情", "表情面板", "打开表情", "表情按钮", "关闭表情" -> "emoji"
+            "+", "＋", "更多功能", "更多按钮", "添加附件" -> "more"
             "发送" -> "send"
             else -> null
         }
@@ -41,6 +43,8 @@ object WeChatChatWindowDetector {
             return Decision(true, if (signals.hasBubbleLikeText) "composer-title-and-bubble-text" else "composer-and-conversation-title")
         if (signals.hasChatToolbar)
             return Decision(true, "chat-toolbar-and-title")
+        if (signals.hasConversationInfo && signals.hasBubbleLikeText && (signals.hasAnyChatControl || signals.hasMessageSemantics))
+            return Decision(true, "chat-info-with-message-evidence")
         if (signals.keyboardVisible && signals.hasBubbleLikeText && signals.hasMessageSemantics)
             return Decision(true, "keyboard-title-and-message-structure")
         return Decision(false, "no-bottom-composer")

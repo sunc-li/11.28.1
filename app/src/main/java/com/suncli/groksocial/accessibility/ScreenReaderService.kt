@@ -91,7 +91,7 @@ class ScreenReaderService : AccessibilityService() {
                 mainHandler.postDelayed(this, 10_000L - elapsed)
                 return
             }
-            val state = inspectUi(rootInActiveWindow)
+            val state = inspectUi(foregroundChatRoot())
             if (!state.inputFocused || !state.keyboardVisible) return
             val alreadyShown = prefs.getString("idle_shown_for", "").orEmpty()
             if (alreadyShown == incoming) return
@@ -172,6 +172,24 @@ class ScreenReaderService : AccessibilityService() {
             .putLong("compose_active_at", 0L).putString("capture_state", reason).apply()
     }
 
+    /** On ColorOS the input method/overlay can be reported as active. Never read a background chat. */
+    private fun foregroundChatRoot(): AccessibilityNodeInfo? {
+        val active = rootInActiveWindow
+        val activePackage = active?.packageName?.toString().orEmpty()
+        val topApp = runCatching {
+            windows.filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
+                .maxByOrNull { it.layer }
+        }.getOrNull()
+        val topRoot = runCatching { topApp?.root }.getOrNull()
+        if (active != null && isSupportedChatApp(activePackage)) {
+            if (topApp != null && topApp.id != active.windowId) return topRoot
+            return active
+        }
+        val transient = (active == null && (topApp?.isActive == true || topApp?.isFocused == true)) ||
+            activePackage == packageName || activePackage.contains("inputmethod", true) || activePackage.contains("keyboard", true)
+        return if (transient) topRoot ?: active else active
+    }
+
     /** Polling is intentional: some chat apps update their tree without a useful event. */
     private fun captureActiveWindow(eventPackage: String = "") {
         val prefs = getSharedPreferences("local_screen_context", MODE_PRIVATE)
@@ -184,12 +202,12 @@ class ScreenReaderService : AccessibilityService() {
             clearCapture(prefs, "屏幕已锁定；解锁后自动恢复聊天文字读取")
             return
         }
-        val root = rootInActiveWindow
+        val root = foregroundChatRoot()
         if (root == null) {
-            clearCapture(prefs, "当前窗口暂未开放可读取内容")
+            clearCapture(prefs, "无障碍已连接，但没有可读的应用窗口；请检查系统无障碍与当前聊天页")
             return
         }
-        val sourcePackage = root.packageName?.toString().orEmpty().ifBlank { eventPackage }
+        val sourcePackage = root.packageName?.toString().orEmpty()
         if (sourcePackage.isBlank() || sourcePackage == packageName ||
             sourcePackage.contains("inputmethod", true) ||
             sourcePackage.contains("keyboard", true) ||
@@ -551,7 +569,7 @@ class ScreenReaderService : AccessibilityService() {
                 val desc = node.contentDescription?.toString()?.trim().orEmpty()
                 val value = when {
                     raw.length in 1..500 -> raw
-                    raw.isBlank() && desc.length in 2..120 -> desc
+                    raw.isBlank() && desc.length in 1..120 -> desc
                     else -> ""
                 }
                 var timestampNode = false
@@ -583,7 +601,7 @@ class ScreenReaderService : AccessibilityService() {
                         val semanticPath = hintParts.joinToString(" ")
                         // Contact title is collected separately from message candidates.
                         if (bounds.top >= 0 && bounds.top < height * 0.17f &&
-                            bounds.width() < width * 0.85f && value.length in 2..32 && !value.contains("\n")) {
+                            bounds.width() < width * 0.85f && value.length in 1..32 && !value.contains("\n")) {
                             val titleAttribution = MessageAttribution.classify(bounds.left, bounds.right, width, semanticPath)
                             headerCandidates.add(ChatLine(value, bounds.left, bounds.top, bounds.right, bounds.bottom, titleAttribution))
                         }
@@ -653,7 +671,7 @@ class ScreenReaderService : AccessibilityService() {
             )
         }
         val contact = headerCandidates
-            .filter { it.text.length in 2..24 }
+            .filter { it.text.length in 1..32 && it.text !in setOf("+", "＋", "…", "⋯", "···", "返回", "聊天信息", "更多功能") }
             .sortedWith(compareBy<ChatLine> { it.top }.thenBy { kotlin.math.abs((it.left + it.right) / 2 - width / 2) })
             .firstOrNull()?.text.orEmpty()
         val timed = corrected.map { line -> line.copy(visibleTime = timeLabels.filter { it.first < line.top }.maxByOrNull { it.first }?.second.orEmpty()) }
@@ -696,6 +714,7 @@ class ScreenReaderService : AccessibilityService() {
         var hasConversationTitle = false
         var hasBubbleLikeText = false
         var hasMessageSemantics = false
+        var hasConversationInfo = false
         var hasSearchField = false
         val toolbar = mutableMapOf<String, Int>()
         val stack = ArrayDeque<AccessibilityNodeInfo>()
@@ -724,10 +743,14 @@ class ScreenReaderService : AccessibilityService() {
                             node.isFocused || node.isAccessibilityFocused
                         )) composerTop = maxOf(composerTop ?: 0, bounds.top)
                 }
-                if (value.length in 2..32 && !isUiChrome(value) && bounds.height() > 0 &&
-                    bounds.top >= viewportTop && bounds.top < viewportTop + height * 0.16f &&
+                val title = value.ifBlank { description }
+                if (title.length in 1..32 && !isUiChrome(title) && title !in setOf("+", "＋", "…", "⋯", "···") &&
+                    bounds.height() > 0 && bounds.top >= viewportTop && bounds.top < viewportTop + height * 0.16f &&
                     bounds.width() < width * 0.85f)
                     hasConversationTitle = true
+                if (bounds.top >= viewportTop && bounds.top < viewportTop + height * 0.16f &&
+                    listOf(value, description).any { it.trim() in setOf("聊天信息", "查看聊天信息", "群聊信息", "聊天详情") })
+                    hasConversationInfo = true
                 val role = WeChatChatWindowDetector.toolbarRole(description)
                     ?: WeChatChatWindowDetector.toolbarRole(value)
                 if (role != null && bounds.width() > 0 && WeChatChatWindowDetector.composerAtBottom(
@@ -738,8 +761,16 @@ class ScreenReaderService : AccessibilityService() {
                     bounds.bottom <= viewportBottom && bounds.width() < width * 0.92f &&
                     bounds.width() >= 12 && bounds.height() >= 10) {
                     hasBubbleLikeText = true
-                    val semantic = listOf(node.viewIdResourceName.orEmpty(), node.parent?.viewIdResourceName.orEmpty()).joinToString(" ").lowercase()
-                    if (listOf("message_content", "msg_content", "chat_item", "bubble", "message_list").any { semantic.contains(it) })
+                    val semantic = buildList {
+                        var ancestor: AccessibilityNodeInfo? = node
+                        repeat(5) {
+                            val item = ancestor ?: return@repeat
+                            add(item.viewIdResourceName.orEmpty())
+                            add(item.contentDescription?.toString().orEmpty())
+                            ancestor = item.parent
+                        }
+                    }.joinToString(" ").lowercase()
+                    if (listOf("message_content", "msg_content", "chat_item", "bubble", "message_list", "聊天消息", "消息气泡").any { semantic.contains(it) })
                         hasMessageSemantics = true
                 }
             }
@@ -749,13 +780,15 @@ class ScreenReaderService : AccessibilityService() {
         val decision = WeChatChatWindowDetector.classify(
             WeChatChatWindowDetector.Signals(
                 composerTop != null, hasConversationTitle, hasBubbleLikeText,
-                hasChatToolbar, keyboardVisible, hasMessageSemantics, hasSearchField
+                hasChatToolbar, keyboardVisible, hasMessageSemantics, hasSearchField, hasConversationInfo, toolbar.isNotEmpty()
             )
         )
         // Without a recognised editable node, exclude the toolbar row or a
         // conservative composer band above the confirmed keyboard from OCR.
         val fallbackTop = if (hasChatToolbar) toolbar.values.minOrNull()
-            else if (keyboardVisible && hasMessageSemantics) viewportBottom - (metrics.density * 72).toInt()
+            else if (toolbar.isNotEmpty()) toolbar.values.minOrNull()
+            else if ((keyboardVisible && hasMessageSemantics) || (hasConversationInfo && hasBubbleLikeText))
+                viewportBottom - (metrics.density * 84).toInt()
             else null
         val confirmedTop = if (decision.isConversation) (composerTop ?: fallbackTop) else null
         val diagnostics = "${decision.reason}；输入节点 ${editableCount}，工具栏 ${toolbar.size}，标题 ${if (hasConversationTitle) 1 else 0}，键盘 ${if (keyboardVisible) 1 else 0}"
@@ -864,7 +897,8 @@ class ScreenReaderService : AccessibilityService() {
     }
 
     private fun fillInput(text: String): Boolean {
-        val root = rootInActiveWindow ?: return false
+        val root = foregroundChatRoot() ?: return false
+        if (!isSupportedChatApp(root.packageName?.toString().orEmpty())) return false
         val nodes = mutableListOf<AccessibilityNodeInfo>()
         fun find(node: AccessibilityNodeInfo?, depth: Int) {
             if (node == null || depth > 18 || nodes.size > 100) return
@@ -908,6 +942,7 @@ class ScreenReaderService : AccessibilityService() {
         const val ACTION_ANALYSIS_UPDATED = "com.suncli.groksocial.ANALYSIS_UPDATED"
         @Volatile private var activeInstance: ScreenReaderService? = null
 
+        fun isConnected(): Boolean = activeInstance?.destroyed == false
         fun currentOcrScope(): CaptureScope? = activeInstance?.ocrScope
         fun currentImageRegion(scope: CaptureScope): Rect? = activeInstance?.let { if (it.ocrScope === scope && ScreenCaptureGate.allowsAnalysis()) it.activeImageRegion?.let(::Rect) else null }
         fun acceptVisualEvidence(scope: CaptureScope, evidence: String, frameAt: Long) {

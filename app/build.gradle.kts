@@ -19,8 +19,8 @@ android {
         applicationId = "com.suncli.groksocial"
         minSdk = 26
         targetSdk = 35
-        versionCode = 34
-        versionName = "0.9.24"
+        versionCode = 35
+        versionName = "0.9.25"
     }
 
     // OPPO Find X7 uses arm64; keep a separate x86_64 APK for emulator smoke tests.

@@ -52,6 +52,18 @@ class WeChatChatWindowDetectorTest {
         ).isConversation)
     }
 
+    @Test fun hiddenComposerWithExplicitChatDetailsAndMessageEvidenceIsAccepted() {
+        assertTrue(WeChatChatWindowDetector.classify(
+            WeChatChatWindowDetector.Signals(false, true, true, hasConversationInfo = true, hasAnyChatControl = true)
+        ).isConversation)
+        assertFalse(WeChatChatWindowDetector.classify(
+            WeChatChatWindowDetector.Signals(false, true, true, hasConversationInfo = true)
+        ).isConversation)
+        assertFalse(WeChatChatWindowDetector.classify(
+            WeChatChatWindowDetector.Signals(false, true, true, hasConversationInfo = true, hasAnyChatControl = true, hasSearchField = true)
+        ).isConversation)
+    }
+
     @Test fun genericSearchControlDoesNotCountAsChatToolbar() {
         assertTrue(WeChatChatWindowDetector.toolbarRole("搜索") == null)
         assertTrue(WeChatChatWindowDetector.toolbarRole("切换到按住说话") == "voice")

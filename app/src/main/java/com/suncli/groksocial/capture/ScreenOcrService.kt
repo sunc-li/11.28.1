@@ -200,7 +200,12 @@ class ScreenOcrService : Service() {
             if (System.currentTimeMillis() - lastOcrAt < 900L || !processing.compareAndSet(false, true)) { image.close(); return@setOnImageAvailableListener }
             lastOcrAt = System.currentTimeMillis()
             val scope = ScreenReaderService.currentOcrScope()
-            if (scope == null) { image.close(); processing.set(false); return@setOnImageAvailableListener }
+            if (scope == null) {
+                getSharedPreferences("local_screen_context", MODE_PRIVATE).edit()
+                    .putString("ocr_state", "截图已授权，但尚未确认当前聊天页；请查看无障碍识别状态").apply()
+                image.close(); processing.set(false); return@setOnImageAvailableListener
+            }
+            getSharedPreferences("local_screen_context", MODE_PRIVATE).edit().putString("ocr_state", "截图已授权，正在读取当前聊天页").apply()
             val frameAt = SystemClock.elapsedRealtime()
             try {
                 val plane = image.planes[0]

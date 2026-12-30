@@ -90,7 +90,7 @@ class OverlayService : Service() {
             val detectedContact = prefs.getString("contact_display_name", "").orEmpty()
             val relationship = RelationshipProfile.loadForContact(this@OverlayService, detectedContact)
             val visibleContact = detectedContact.ifBlank { "正在识别…" }
-            val captureState = prefs.getString("capture_state", "等待读取当前聊天窗口").orEmpty()
+            val captureState = if (!ScreenReaderService.isConnected()) "无障碍服务未连接；请在系统设置重新启用 Grok Social 无障碍服务" else prefs.getString("capture_state", "等待读取当前聊天窗口").orEmpty()
             val accessibilityCount = prefs.getInt("accessibility_message_candidates", 0)
             val ocrCount = prefs.getInt("ocr_message_candidates", 0)
             val ocrState = prefs.getString("ocr_state", "截图识别未启动").orEmpty()
