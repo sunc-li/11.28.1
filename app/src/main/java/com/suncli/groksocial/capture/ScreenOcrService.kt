@@ -63,6 +63,7 @@ class ScreenOcrService : Service() {
     private var lastOcrAt = 0L
     private val visualJobs = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val visualBusy = AtomicBoolean(false)
+    private var lastVisualTime=0L
     private var lastVisualScope: CaptureScope? = null
     @Volatile private var playbackRequested = false
     @Volatile private var playbackRecorder: AudioRecord? = null
@@ -115,6 +116,7 @@ class ScreenOcrService : Service() {
         val prefs = livePrefs()
         if (playbackJob?.isActive == true) return
         val activeProjection = projection
+        val recordingEpoch=Cards.epoch
         val scope = ScreenReaderService.currentOcrScope()
         if (Build.VERSION.SDK_INT < 29 || activeProjection == null || scope == null ||
             !ScreenCaptureGate.allowsAnalysis() ||
@@ -137,7 +139,7 @@ class ScreenOcrService : Service() {
                 LocalVoiceTranscriber.Session(this@ScreenOcrService).use { session ->
                     if (!playbackRequested || destroying || !ScreenCaptureGate.allowsAnalysis()) return@launch
                     val current = ScreenReaderService.currentOcrScope()
-                    if (current?.sourcePackage != scope.sourcePackage || current?.contact != scope.contact) { lostScope = true; return@launch }
+                    if (recordingEpoch!=Cards.epoch || current?.sourcePackage != scope.sourcePackage || current?.contact != scope.contact) { lostScope = true; return@launch }
                     val config = AudioPlaybackCaptureConfiguration.Builder(activeProjection)
                         .addMatchingUid(uid)
                         .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
@@ -160,7 +162,7 @@ class ScreenOcrService : Service() {
                     var audiblyNonzero=false
                     while(playbackRequested && !destroying && ScreenCaptureGate.allowsAnalysis() && SystemClock.elapsedRealtime()<deadline) {
                         val nowScope=ScreenReaderService.currentOcrScope()
-                        if(nowScope?.sourcePackage!=scope.sourcePackage || nowScope?.contact!=scope.contact){lostScope=true;break}
+                        if(recordingEpoch!=Cards.epoch || nowScope?.sourcePackage!=scope.sourcePackage || nowScope?.contact!=scope.contact){lostScope=true;break}
                         val n=read.read(buffer,0,buffer.size,AudioRecord.READ_NON_BLOCKING)
                         if(n<0)break
                         if(n>0){
@@ -171,6 +173,7 @@ class ScreenOcrService : Service() {
                     }
                     if (!lostScope && ScreenCaptureGate.allowsAnalysis()) {
                         result=session.finish()
+                        if(recordingEpoch!=Cards.epoch || !ScreenCaptureGate.allowsAnalysis()){lostScope=true;return@launch}
                         val message = if(result.isNotBlank()) "离线转写完成，请核对并确认发送者。" else if(!audiblyNonzero) "没有读到目标应用允许捕获的音频；该语音可能受系统或应用限制。可主动选择音频文件转写。" else "已读取允许的播放音频，但没有识别到清晰话语。"
                         prefs.edit().putString("latest_playback_text",result.take(3000)).putString("playback_state",message).apply()
                     }
@@ -223,11 +226,12 @@ class ScreenOcrService : Service() {
                 val bitmap = Bitmap.createBitmap(padded, 0, 0, width, height)
                 if (bitmap !== padded) padded.recycle()
                 image.close()
-                if (ticket==0L && !scanning && scope !== lastVisualScope && !visualBusy.get()) {
+                if (ticket==0L && !scanning && (scope !== lastVisualScope || frameAt-lastVisualTime>=6000L) && !visualBusy.get()) {
                     val region = ScreenReaderService.currentImageRegion(scope)
                     if (region != null && region.left >= 0 && region.top >= 0 && region.right <= width && region.bottom <= height && region.width() >= 32 && region.height() >= 32 &&
                         visualBusy.compareAndSet(false,true)) {
                         lastVisualScope = scope
+                        lastVisualTime=frameAt
                         try {
                             val crop = Bitmap.createBitmap(bitmap,region.left,region.top,region.width(),region.height())
                             val copy = if (crop === bitmap) crop.copy(Bitmap.Config.ARGB_8888,false) else crop
@@ -235,7 +239,7 @@ class ScreenOcrService : Service() {
                                 try {
                                     val evidence = LocalVisualInsight.inspectBitmap(copy)
                                     val brief = (evidence.visibleText.take(200) + if (evidence.labels.isNotEmpty()) "\n候选类别：" + evidence.labels.take(4).joinToString("、") else "").trim()
-                                    if (brief.isNotBlank()) ScreenReaderService.acceptVisualEvidence(scope,"可见图片区域候选（未确认发送者或表情含义）：" + brief,frameAt)
+                                    ScreenReaderService.acceptVisualEvidence(scope,if(brief.isBlank()) "" else "可见图片区域候选（未确认发送者或表情含义）：" + brief,frameAt)
                                 } catch (_: Throwable) { if (!copy.isRecycled) copy.recycle() }
                                 finally { visualBusy.set(false) }
                             }

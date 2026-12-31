@@ -12,6 +12,7 @@ import com.suncli.groksocial.ai.*
 
 class StudioActivity:Activity() {
     private val work=CoroutineScope(SupervisorJob()+Dispatchers.Main)
+    private var inference: Job? = null
     private lateinit var body:LinearLayout
     private val db get()=Cards.db(this)
     private val green=Color.rgb(20,83,70)
@@ -31,6 +32,7 @@ class StudioActivity:Activity() {
     private fun toast(s:String)=Toast.makeText(this,s,Toast.LENGTH_SHORT).show()
     private fun copy(s:String){(getSystemService(CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("恋语",s));toast("已复制")}
     private fun page(title:String){
+        inference?.cancel()
         body=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(19),dp(42),dp(19),dp(50))}
         setContentView(ScrollView(this).apply{setBackgroundColor(Color.rgb(245,248,244));addView(body)})
         label(title,24)
@@ -55,6 +57,25 @@ class StudioActivity:Activity() {
     private fun diagnostic(){
         page("读屏诊断")
         label(Cards.diagnostic(this));label(livePrefs().getString("capture_state","等待开启").orEmpty())
+        val report=TextView(this).apply { setTextColor(green); textSize=16f }
+        btn("本地模型自检 · 使用模拟消息") {
+            if(inference?.isActive==true)return@btn
+            if(!LocalModelRuntime.isReady){report.text=LocalModelRuntime.state.value.message;return@btn}
+            report.text="正在离线生成，测试问题为「晚饭想吃火锅吗？」"
+            inference=work.launch {
+                try {
+                    val start=android.os.SystemClock.elapsedRealtime()
+                    val output=withTimeoutOrNull(45000L){
+                        LocalModelRuntime.generate("对方：晚饭想吃火锅吗？请用中文给一句简短回复。","test-"+start)
+                    }
+                    ensureActive()
+                    report.text=if(output.isNullOrBlank()) "本次推理没有返回文字或超时" else
+                        "本机模型实际输出（"+(android.os.SystemClock.elapsedRealtime()-start)+" 毫秒）\n"+output.take(350)
+                }catch(e:CancellationException){throw e}
+                catch(e:Exception){report.text="推理失败 · "+e.javaClass.simpleName}
+            }
+        }
+        add(report)
         btn("刷新"){diagnostic()};btn("复制无原文诊断报告"){copy(Cards.diagnostic(this))}
     }
     private fun settings(){
@@ -140,23 +161,41 @@ class StudioActivity:Activity() {
         var option=""
         val analyzeIndex=body.childCount
         btn("本地分析"){
-            val a=cards.getOrNull(selected.selectedItemPosition-1)?:JSONObject()
+            inference?.cancel()
+            val index=selected.selectedItemPosition
+            val a=cards.getOrNull(index-1)?:JSONObject()
             val lines=input.text.toString().trim().lines().filter{it.isNotBlank()}.takeLast(40).map{line->
                 val v=line.replaceFirst(Regex("^(我|对方|未知):"),"$1：")
                 if(v.startsWith("我：")||v.startsWith("对方：")||v.startsWith("未知："))v else "对方："+v
             }
             if(lines.isEmpty()){result.text="先粘贴一条消息";option="";return@btn}
-            work.launch {
-                val raw=Guidance.decide(lines,Cards.options(this@StudioActivity,a))?.display()
-                    ?:LocalAiEngine.analyze(this@StudioActivity,lines.joinToString("\n"),false)
+            val transcript=(if(a.has("id")) "[当前聊天对象] "+a.getString("id")+"\n" else "")+lines.joinToString("\n")
+            val special=Guidance.decide(lines,Cards.options(this@StudioActivity,a))
+            inference=work.launch {
+                val raw=special?.display() ?:LocalAiEngine.analyze(this@StudioActivity,transcript,false)
                 option=CoachReplyContract.replyOptions(raw).firstOrNull().orEmpty()
                 val own=draft.text.toString()
                 result.text=raw+when{own.isBlank()->"";own.length>60->"\n草稿偏长，可以只留最重要的一件事。";own.count{it=='？'||it=='?'}>1->"\n有多个问题，留一个更容易接。";else->"\n草稿简短，再核对是否回应了对方最后一句。"}
+                if(special==null && lines.last().startsWith("对方：") && LocalModelRuntime.isReady){
+                    val improved=withTimeoutOrNull(25000L){LocalAiEngine.analyze(this@StudioActivity,transcript,true)}
+                    ensureActive()
+                    if(index==selected.selectedItemPosition && improved!=null && improved.startsWith("【本地大模型")){
+                        option=CoachReplyContract.replyOptions(improved).firstOrNull().orEmpty()
+                        result.text=improved+result.text.toString().removePrefix(raw)
+                    }
+                }
             }
+        }
+        selected.onItemSelectedListener=object:AdapterView.OnItemSelectedListener{
+            var last=0
+            override fun onItemSelected(parent:AdapterView<*>?,v:View?,pos:Int,id:Long){
+                if(pos!=last){inference?.cancel();option="";result.text="";last=pos}
+            }
+            override fun onNothingSelected(parent:AdapterView<*>?) {}
         }
         input.addTextChangedListener(object:android.text.TextWatcher{
             override fun beforeTextChanged(s:CharSequence?,start:Int,count:Int,after:Int){}
-            override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int){option="";result.text=""}
+            override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int){inference?.cancel();option="";result.text=""}
             override fun afterTextChanged(s:android.text.Editable?){}
         })
         btn("复制首选"){if(option.isNotBlank())copy(option) else toast("暂无可复制建议")}

@@ -45,6 +45,12 @@ class CaptureRegressionInstrumentation : Instrumentation() {
             Cards.bind("")
             Cards.db(context).edit().clear().commit()
             check(Cards.all(context).isEmpty())
+            kotlinx.coroutines.runBlocking {
+                for (question in listOf("过年回不回家","在干嘛呢？","晚饭吃火锅还是烧烤？")) {
+                    val answer = com.suncli.groksocial.ai.LocalAiEngine.analyze(context,"对方：上次的事\n我：嗯\n对方："+question,false)
+                    check(com.suncli.groksocial.ai.CoachReplyContract.replyOptions(answer).size==3){"expected three usable offline choices"}
+                }
+            }
             await("accessibility service never connected") { ScreenReaderService.isConnected() }
             ScreenCaptureGate.enable()
             ScreenCaptureGate.setExpanded(true)

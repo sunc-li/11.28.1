@@ -83,7 +83,7 @@ class OverlayService : Service() {
         val epoch=Cards.epoch
         val matches=Cards.all(this).filter{it.optString("name")==name && it.optString("platform")==pkg}
         val list=matches.map{it.optString("alias").ifBlank{"无备注"}+" · "+it.optString("id").take(5)}
-        dialog("当前：${name.ifBlank{"未确认"}}",list+listOf("临时会话 · 不绑定","新建独立资料卡","管理资料 / 粘贴 / 练习","本次建议有帮助","复制无原文诊断报告","立即重新识别","用资料卡生成开场")) { i->
+        dialog("当前：${name.ifBlank{"未确认"}}",list+listOf("临时会话 · 不绑定","新建独立资料卡","管理资料 / 粘贴 / 练习","本次建议有帮助","复制无原文诊断报告","立即重新识别","用资料卡生成开场","核对语音转写并练习","核对图片线索并练习")) { i->
             if(epoch!=Cards.epoch)return@dialog
             when(i-list.size){
                 1,2->{
@@ -96,6 +96,21 @@ class OverlayService : Service() {
                 }
                 4->(getSystemService(CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("诊断",Cards.diagnostic(this)))
                 5->{ScreenReaderService.requestCapture();ScreenReaderService.requestReanalysis()}
+                7,8->{
+                    val key=if(i-list.size==7)"latest_playback_text" else "latest_visual_evidence"
+                    val evidence=p.getString(key,"").orEmpty()
+                    if(!ScreenCaptureGate.allowsAnalysis() || evidence.isBlank()){
+                        Toast.makeText(this,"当前没有可核对的内容",Toast.LENGTH_SHORT).show()
+                        return@dialog
+                    }
+                    dialog("仅当内容和归属正确时使用",listOf("确认为对方内容，离线练习\n"+evidence.take(120))){
+                        if(epoch==Cards.epoch && ScreenCaptureGate.allowsAnalysis() && evidence==p.getString(key,"")){
+                            setCollapsed(true)
+                            startActivity(Intent(this,StudioActivity::class.java).putExtra("single",evidence)
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                        }
+                    }
+                }
                 6->{
                     val a=Cards.current(this)
                     val topic=a.optString("interests").split("，",",","、","\n").first().trim().take(24)

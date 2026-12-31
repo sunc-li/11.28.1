@@ -300,7 +300,12 @@ class ScreenReaderService : AccessibilityService() {
 
         val inspectedUi = inspectUi(root)
         val uiState = if (weChat != null) inspectedUi.copy(composerTop = weChat.composerTop) else inspectedUi
+        val priorRegion=activeImageRegion
         activeImageRegion = uiState.imageRegion?.takeIf { region -> uiState.composerTop != null && region.bottom <= uiState.composerTop }?.let { Rect(it) }
+        if (priorRegion!=activeImageRegion) {
+            newestVisualFrame=android.os.SystemClock.elapsedRealtime()
+            prefs.edit().putString("latest_visual_evidence","").apply()
+        }
         val composeActive = weChat?.ocrOnly != true && isSupportedChatApp(sourcePackage) && uiState.inputFocused && uiState.keyboardVisible
         prefs.edit().putBoolean("input_focused", uiState.inputFocused)
             .putBoolean("keyboard_visible", uiState.keyboardVisible)
@@ -1037,7 +1042,7 @@ class ScreenReaderService : AccessibilityService() {
             val service = activeInstance ?: return
             service.mainHandler.post {
                 if (!ScreenCaptureGate.allowsAnalysis() || service.destroyed || !CaptureScope.accepts(scope, service.ocrScope, frameAt, android.os.SystemClock.elapsedRealtime())) return@post
-                if (frameAt < service.newestVisualFrame || frameAt < service.newestOcrFrame) return@post
+                if (frameAt < service.newestVisualFrame) return@post
                 service.newestVisualFrame = frameAt
                 service.livePrefs().edit().putString("latest_visual_evidence", evidence.take(650)).apply()
             }
