@@ -72,11 +72,15 @@ class CaptureRegressionInstrumentation : Instrumentation() {
             val scope = ScreenReaderService.currentOcrScope() ?: error("no scoped conversation")
             check(scope.lastBubbleBottom > 0 && scope.lastBubbleBottom + 1 < scope.composerTop)
             prefs.edit().putBoolean("manual_screen_recognition",true).apply()
-            ScreenReaderService.acceptOcr(scope,"对方：今天好累啊",1,SystemClock.elapsedRealtime(),listOf(scope.lastBubbleBottom+1))
+            val frame = SystemClock.elapsedRealtime()
+            ScreenReaderService.acceptOcr(scope,"对方：今天好累啊\n我：＋",2,frame,listOf(scope.lastBubbleBottom+1,scope.lastBubbleBottom+2))
+            ScreenReaderService.acceptOcr(scope,"我：旧截图",1,frame-1,listOf(scope.lastBubbleBottom+1))
             await("new lower OCR bubble lost without anchor") {
                 prefs.getString("latest_text","").orEmpty().endsWith("对方：今天好累啊") &&
                     com.suncli.groksocial.ai.CoachReplyContract.replyOptions(prefs.getString("latest_analysis","").orEmpty()).isNotEmpty()
             }
+            check(prefs.getString("last_incoming_message","")=="今天好累啊")
+            check(prefs.getInt("ocr_message_candidates",0)==1)
             prefs.edit().putBoolean("manual_screen_recognition",false).apply()
             fixture(search = true)
             await("search page did not clear previous conversation") {

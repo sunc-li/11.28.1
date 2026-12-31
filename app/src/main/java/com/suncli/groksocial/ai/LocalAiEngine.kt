@@ -144,12 +144,12 @@ object LocalAiEngine {
                 appendLine(CoachReplyContract.recentChat(chatContext, if (light) 360 else 1350))
                 appendLine("最后一句由对方发出：${chronologicalLatest.text.takeLast(if (light) 100 else 240)}")
                 appendLine("给出简洁、自然的建议，话题具体；先理解情绪和需要，表达真实感受及边界；个人事实未知就提供明确备选，不替用户决定。")
-                appendLine("严格格式：局势判断：一句；节奏建议：一句；首选回复：一句；轻松备选：可选；直接备选：可选；一句话拆解：一句。不要输出长分析或标题之外的说明。")
+                appendLine("每行一个标题，给出三条不同的短回复。格式如下：\n局势判断：一句\n节奏建议：一句\n首选回复：直接接最后一句\n轻松备选：口语一句\n直接备选：简短一句\n一句话拆解：一句")
             }
             try {
                 val generated = LocalModelRuntime.generate(prompt, "$conversationKey:${System.nanoTime()}")
                 val normalized = CoachReplyContract.normalize(generated)
-                if (CoachReplyContract.replyOptions(normalized).isNotEmpty())
+                if (CoachReplyContract.replyOptions(normalized).let { it.isNotEmpty() && it.all(Guidance::safe) })
                     return "【本地大模型 · 离线】\n$normalized"
                 modelFallbackReason = "大模型未产出可直接发送的回复"
             } catch (cancelled: CancellationException) {

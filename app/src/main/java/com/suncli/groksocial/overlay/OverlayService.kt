@@ -144,7 +144,7 @@ class OverlayService : Service() {
                 prefs.getString("latest_text", "").orEmpty().lineSequence()
                     .filter { it.startsWith("对方：") || it.startsWith("我：") || it.startsWith("未知：") }
                     .toList().takeLast(2).joinToString("\n") { it.take(100) } else ""
-            val profileHeader = (if (preview.isBlank()) "" else "$preview\n") + "当前聊天：$visibleContact\n人设：${relationship.personaName} · 关系阶段：${relationship.relationStage}\n识别状态：$captureState\n截图状态：$ocrState\n候选消息：无障碍 $accessibilityCount · OCR $ocrCount\n\n"
+            val profileHeader = (if (preview.isBlank()) "" else "$preview\n") + "当前聊天：$visibleContact\n人设：${relationship.personaName} · 关系阶段：${relationship.relationStage}\n识别状态：$captureState\n截图状态：$ocrState\n合并后 ${prefs.getInt("messageCount",0)} 条，待确认 ${prefs.getInt("unknownCount",0)} 条\n候选消息：无障碍 $accessibilityCount · OCR $ocrCount\n\n"
             val composeActive = prefs.getBoolean("compose_active", false)
             val analysisStartedAt = prefs.getLong("analysis_started_at", 0L)
             val analysisAge = if (analysisStartedAt > 0L) System.currentTimeMillis() - analysisStartedAt else 0L
@@ -255,7 +255,9 @@ class OverlayService : Service() {
             setOnClickListener {
                 if (!ScreenCaptureGate.allowsAnalysis()) return@setOnClickListener
                 val prefs = livePrefs()
-                val latestLine = prefs.getString("latest_text", "").orEmpty()
+                val originalChat = prefs.getString("latest_text", "").orEmpty()
+                val originalEpoch = Cards.epoch
+                val latestLine = originalChat
                     .lineSequence().map { it.trim() }.lastOrNull { it.isNotBlank() }.orEmpty()
                 val message = when {
                     latestLine.startsWith("对方：") -> latestLine.removePrefix("对方：")
@@ -280,7 +282,7 @@ class OverlayService : Service() {
                                 1 -> "ME"
                                 else -> "UNKNOWN"
                             }
-                            if (contact != prefs.getString("contact_display_name","") || pkg != prefs.getString("source_package","") ||
+                            if (!ScreenReaderService.verify(originalChat, originalEpoch) || contact != prefs.getString("contact_display_name","") || pkg != prefs.getString("source_package","") ||
                                 !ScreenCaptureGate.allowsAnalysis()) return@setItems
                             prefs.edit().putString(key, value).apply()
                             ScreenReaderService.requestCapture()

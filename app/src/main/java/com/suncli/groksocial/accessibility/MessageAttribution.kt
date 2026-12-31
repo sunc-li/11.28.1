@@ -28,14 +28,17 @@ object MessageAttribution {
 
         val hints = semanticHints.lowercase()
         val meHints = listOf("outgoing", "sent_message", "message_out", "is_sender",
-            "发送方", "自己发送", "我发送", "已发送消息", "本人")
+            "自己发送", "我发送", "已发送消息")
         val otherHints = listOf("incoming", "received_message", "message_in",
             "接收消息", "对方发送", "收到的消息", "联系人消息")
 
-        if (meHints.any { hints.contains(it) }) {
+        val outgoing = meHints.any { hints.contains(it) } && !hints.contains("is_sender=false")
+        val incoming = otherHints.any { hints.contains(it) } || hints.contains("is_sender=false")
+        if (incoming && outgoing) return Result(Sender.UNKNOWN,0,"方向标记冲突")
+        if (outgoing) {
             return Result(Sender.ME, 98, "节点语义标记")
         }
-        if (otherHints.any { hints.contains(it) }) {
+        if (incoming) {
             return Result(Sender.OTHER, 98, "节点语义标记")
         }
 

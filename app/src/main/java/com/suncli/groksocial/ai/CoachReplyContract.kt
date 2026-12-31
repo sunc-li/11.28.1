@@ -7,9 +7,11 @@ object CoachReplyContract {
 
     fun normalize(raw: String): String {
         val clean = raw.replace(Regex("<think>[\\s\\S]*?</think>", RegexOption.IGNORE_CASE), "")
+        val sections = clean.replace("**","").replace(
+            Regex("[；;\\s]+(?=(?:局势判断|节奏建议|首选回复|轻松备选|直接备选|一句话拆解)[：:])"), "\n")
         val lines = mutableListOf<String>()
         var pending: String? = null
-        for (original in clean.lineSequence()) {
+        for (original in sections.lineSequence()) {
             val line = original.trim().removePrefix("- ").removePrefix("* ").replace("**", "").trim()
             if (line.isBlank()) continue
             val match = labelPattern.matchEntire(line)

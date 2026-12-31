@@ -20,8 +20,8 @@ android {
         minSdk = 26
         targetSdk = 35
         testInstrumentationRunner = "com.suncli.groksocial.accessibility.CaptureRegressionInstrumentation"
-        versionCode = 50
-        versionName = "2.0.0-rc1"
+        versionCode = 51
+        versionName = "2.0.0-rc2"
     }
 
     // OPPO Find X7 uses arm64; keep a separate x86_64 APK for emulator smoke tests.

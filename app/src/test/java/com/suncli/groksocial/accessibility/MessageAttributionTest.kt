@@ -4,6 +4,11 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class MessageAttributionTest {
+    @Test fun ambiguousHintsDoNotForceSelf() {
+        assertEquals(MessageAttribution.Sender.OTHER,MessageAttribution.classify(40,400,1080,"本人").sender)
+        assertEquals(MessageAttribution.Sender.OTHER,MessageAttribution.classify(680,990,1080,"is_sender=false").sender)
+        assertEquals(MessageAttribution.Sender.UNKNOWN,MessageAttribution.classify(40,400,1080,"incoming outgoing").sender)
+    }
     @Test
     fun rightAlignedBubbleIsMe() {
         val result = MessageAttribution.classify(720, 1040, 1080)

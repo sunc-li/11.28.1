@@ -1,5 +1,7 @@
 package com.suncli.groksocial
 
+import com.suncli.groksocial.v2.livePrefs
+import com.suncli.groksocial.v2.Cards
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -58,6 +60,7 @@ private fun RelationshipCoachScreen(fromOverlay: Boolean = false, initialContact
     var history by remember { mutableStateOf(RelationshipJournal.messages(context, activeContact)) }
     var journalSummary by remember { mutableStateOf(RelationshipJournal.summary(context, activeContact)) }
     var listening by remember { mutableStateOf(false) }
+    val micEpoch = remember { java.util.concurrent.atomic.AtomicLong() }
     val bundledMic = remember { AtomicBoolean(false) }
     var voiceSession by remember { mutableStateOf(false) }
     var speechStatus by remember { mutableStateOf("语音对话已就绪") }
@@ -81,8 +84,8 @@ private fun RelationshipCoachScreen(fromOverlay: Boolean = false, initialContact
         coroutineScope.launch {
             try {
                 val answer = if (mode) {
-                    val prefs = context.getSharedPreferences("local_screen_context", 0)
-                    val sameContact = prefs.getString("contact_display_name", "").orEmpty() == contact
+                    val prefs = context.livePrefs()
+                    val sameContact = Cards.bound.isNotBlank() && Cards.bound == contact
                     val snapshot = if (fromOverlay && contact == initialContact) initialSnapshot
                         else if (sameContact && contact.isNotBlank()) prefs.getString("latest_text", "").orEmpty() else ""
                     LocalAiEngine.answerCoachQuestion(context, snapshot, text, contact)
@@ -108,24 +111,26 @@ private fun RelationshipCoachScreen(fromOverlay: Boolean = false, initialContact
 
     val startRecognition: () -> Unit = start@{
         if(!voiceSession || responding || !bundledMic.compareAndSet(false,true))return@start
+        val session = micEpoch.incrementAndGet()
         tts?.stop()
         listening=true
         speechStatus="正在准备内置中文语音识别，识别到停顿后会回复…"
         coroutineScope.launch {
             try {
-                val spoken = LocalVoiceTranscriber.microphone(context,{bundledMic.get()}) { partial ->
-                    coroutineScope.launch { if(bundledMic.get()) {
+                val spoken = LocalVoiceTranscriber.microphone(context,{bundledMic.get() && session == micEpoch.get()}) { partial ->
+                    coroutineScope.launch { if(bundledMic.get() && session == micEpoch.get()) {
                         speechStatus=if(partial.isBlank())"正在聆听…"else"正在本机识别…"
                         if(partial.isNotBlank())draft=partial
                     } }
                 }
+                if (session != micEpoch.get()) return@launch
                 bundledMic.set(false);listening=false
                 if(voiceSession && spoken.isNotBlank()) {
                     draft="";respondToUser(spoken,speak=true)
                 }else speechStatus=if(voiceSession)"没有听清，点击继续聆听。"else"语音会话已结束"
             }catch(cancelled:kotlinx.coroutines.CancellationException){throw cancelled}
-            catch(_:Throwable){speechStatus="内置语音识别暂不可用，请输入文字；没有上传录音。"}
-            finally{bundledMic.set(false);listening=false}
+            catch(_:Throwable){if(session == micEpoch.get()) speechStatus="内置语音识别暂不可用，请输入文字；没有上传录音。"}
+            finally{if(session == micEpoch.get()){bundledMic.set(false);listening=false}}
         }
     }
 
@@ -248,6 +253,7 @@ private fun RelationshipCoachScreen(fromOverlay: Boolean = false, initialContact
                     Button(onClick = {
                         if (voiceSession) {
                             voiceSession = false
+                            micEpoch.incrementAndGet()
                             bundledMic.set(false)
                             listening = false
                             recognizer?.stopListening()
