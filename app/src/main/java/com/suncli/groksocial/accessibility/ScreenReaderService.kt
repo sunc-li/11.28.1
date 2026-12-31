@@ -1,6 +1,11 @@
 package com.suncli.groksocial.accessibility
+import com.suncli.groksocial.v2.*
 
 import android.accessibilityservice.AccessibilityService
+import kotlinx.coroutines.flow.first
+import android.app.KeyguardManager
+import android.util.DisplayMetrics
+import android.view.WindowManager
 import android.content.Intent
 import android.graphics.Rect
 import android.os.Bundle
@@ -12,6 +17,12 @@ import android.view.accessibility.AccessibilityNodeInfo
 import com.suncli.groksocial.ai.DeepSeekClient
 import android.util.Log
 import com.suncli.groksocial.ai.LocalAiEngine
+import com.suncli.groksocial.ai.LocalModelRuntime
+import com.suncli.groksocial.ai.ChatHistoryCore
+import com.suncli.groksocial.ai.ChatHistoryStore
+import com.suncli.groksocial.ai.HistoryMessage
+import com.suncli.groksocial.ai.CoachReplyContract
+import kotlinx.coroutines.withTimeoutOrNull
 import com.suncli.groksocial.ai.RelationshipProfile
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -30,6 +41,9 @@ class ScreenReaderService : AccessibilityService() {
     private val mainHandler = Handler(Looper.getMainLooper())
     private var analysisJob: Job? = null
     private var idleJob: Job? = null
+    private var emptyOcrScope: CaptureScope? = null
+    private var emptyFrameScope: CaptureScope? = null
+    private var emptyFrameAt = 0L
     private var lastSnapshot = ""
     private var lastSourcePackage = ""
     private var lastDraft = ""
@@ -39,6 +53,11 @@ class ScreenReaderService : AccessibilityService() {
     private var analysisGeneration = 0
     private var idleGeneration = 0
     private var destroyed = false
+    private var newestOcrFrame = -1L
+    private var newestVisualFrame = -1L
+    @Volatile private var ocrScope: CaptureScope? = null
+    private var historyAccessibilityKnown = false
+    @Volatile private var activeImageRegion: Rect? = null
 
     private data class ChatLine(
         val text: String,
@@ -46,14 +65,17 @@ class ScreenReaderService : AccessibilityService() {
         val top: Int,
         val right: Int,
         val bottom: Int,
-        val attribution: MessageAttribution.Result
+        val attribution: MessageAttribution.Result,
+        val visibleTime: String = ""
     )
 
     private data class UiState(
         val inputFocused: Boolean = false,
         val inputText: String = "",
         val keyboardVisible: Boolean = false,
-        val imageDescriptions: List<String> = emptyList()
+        val imageDescriptions: List<String> = emptyList(),
+        val composerTop: Int? = null,
+        val imageRegion: Rect? = null
     )
 
     private val pollWindow = object : Runnable {
@@ -67,7 +89,7 @@ class ScreenReaderService : AccessibilityService() {
     private val idleCheck = object : Runnable {
         override fun run() {
             if (destroyed) return
-            val prefs = getSharedPreferences("local_screen_context", MODE_PRIVATE)
+            val prefs = livePrefs()
             val incoming = prefs.getString("last_incoming_message", "").orEmpty()
             val incomingAt = prefs.getLong("last_incoming_at", 0L)
             if (incoming.isBlank() || incomingAt == 0L) return
@@ -76,8 +98,8 @@ class ScreenReaderService : AccessibilityService() {
                 mainHandler.postDelayed(this, 10_000L - elapsed)
                 return
             }
-            val state = inspectUi(rootInActiveWindow)
-            if (!state.inputFocused || !state.keyboardVisible) return
+            val state = inspectUi(foregroundChatRoot())
+            if (!state.inputFocused || !state.keyboardVisible || !ScreenCaptureGate.allowsAnalysis()) return
             val alreadyShown = prefs.getString("idle_shown_for", "").orEmpty()
             if (alreadyShown == incoming) return
             val contextText = prefs.getString("latest_text", "").orEmpty()
@@ -101,8 +123,9 @@ class ScreenReaderService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         activeInstance = this
+        ocrScope = null
         destroyed = false
-        getSharedPreferences("local_screen_context", MODE_PRIVATE).edit()
+        livePrefs().edit()
             .putString("capture_state", "无障碍实时读取已连接；每2秒检查当前聊天窗口").apply()
         mainHandler.removeCallbacks(pollWindow)
         mainHandler.post(pollWindow)
@@ -110,6 +133,11 @@ class ScreenReaderService : AccessibilityService() {
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null) return
+        if(event.eventType==AccessibilityEvent.TYPE_VIEW_SCROLLED && event.packageName?.toString()!=packageName && !ScreenCaptureGate.historyPaused && ScreenCaptureGate.allowsAnalysis() && event.fromIndex>=0 && event.toIndex>=0 && event.itemCount>0 && event.toIndex<event.itemCount-1 && event.packageName?.toString()==lastSourcePackage){
+            ScreenCaptureGate.pauseForHistory()
+            clearCapture(livePrefs(),"正在浏览旧消息，回到底部后点恢复")
+            return
+        }
         val sourcePackage = event.packageName?.toString().orEmpty()
         if (sourcePackage.isBlank() || sourcePackage == packageName ||
             sourcePackage.contains("inputmethod", true) ||
@@ -123,33 +151,93 @@ class ScreenReaderService : AccessibilityService() {
             captureActiveWindow(eventPackage)
         } catch (error: Exception) {
             Log.e("GrokSocial", "Accessibility capture failed", error)
-            getSharedPreferences("local_screen_context", MODE_PRIVATE).edit()
+            clearCapture(livePrefs(), "读取异常，已清除旧会话")
+            livePrefs().edit()
                 .putBoolean("compose_active", false)
                 .putLong("compose_active_at", 0L)
-                .putString("capture_state", "聊天读取遇到异常，已保护服务运行；请重新进入聊天页面")
+                .putString("capture_state", "读取异常：${error.javaClass.simpleName}，请重新进入聊天页")
                 .apply()
             sendBroadcast(Intent(ACTION_SCREEN_TEXT_UPDATED).setPackage(packageName))
         }
     }
 
+    private fun clearCapture(prefs: android.content.SharedPreferences, reason: String) {
+        Cards.switchTo("")
+        prefs.edit().putInt("nodeCount",0).putInt("messageCount",0).putInt("unknownCount",0)
+            .putString("analysis_state",AnalysisState.IDLE).putString("latest_playback_text","").apply()
+        ChatHistoryStore.stop()
+        ocrScope = null
+        activeImageRegion = null
+        lastSnapshot = ""
+        lastDraft = ""
+        lastFocusState = false
+        lastComposeActive = false
+        lastIncomingMessage = ""
+        analysisGeneration++
+        idleGeneration++
+        analysisJob?.cancel()
+        idleJob?.cancel()
+        mainHandler.removeCallbacks(idleCheck)
+        prefs.edit().putString("latest_text", "").putString("latest_analysis", "")
+            .putString("latest_ocr_text", "").putString("contact_display_name", "")
+            .putString("idle_openers", "").putString("image_openers", "").putString("latest_visual_evidence", "")
+            .putString("last_incoming_message", "").putLong("last_incoming_at", 0L)
+            .putString("idle_shown_for", "").putInt("ocr_message_candidates", 0)
+            .putInt("accessibility_message_candidates", 0)
+            .putBoolean("compose_active", false).putBoolean("input_focused", false)
+            .putLong("compose_active_at", 0L).putString("capture_state", reason).apply()
+    }
+
+    /** On ColorOS the input method/overlay can be reported as active. Never read a background chat. */
+    private fun foregroundChatRoot(): AccessibilityNodeInfo? {
+        val active = rootInActiveWindow
+        val activePackage = active?.packageName?.toString().orEmpty()
+        val topApp = runCatching {
+            windows.filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
+                .maxByOrNull { it.layer }
+        }.getOrNull()
+        val topRoot = runCatching { topApp?.root }.getOrNull()
+        if (active != null && isSupportedChatApp(activePackage)) {
+            if (topApp != null && topApp.id != active.windowId) return topRoot
+            return active
+        }
+        val transient = (active == null && (topApp?.isActive == true || topApp?.isFocused == true)) ||
+            activePackage == packageName || activePackage.contains("inputmethod", true) || activePackage.contains("keyboard", true)
+        return if (transient) topRoot ?: active else active
+    }
+
     /** Polling is intentional: some chat apps update their tree without a useful event. */
     private fun captureActiveWindow(eventPackage: String = "") {
-        val prefs = getSharedPreferences("local_screen_context", MODE_PRIVATE)
-        val root = rootInActiveWindow
-        if (root == null) {
-            prefs.edit().putBoolean("compose_active", false)
-                .putLong("compose_active_at", 0L)
-                .putString("capture_state", "无障碍服务已连接，当前窗口暂未开放可读取内容").apply()
+        val prefs = livePrefs()
+        if (!ScreenCaptureGate.canRead()) {
+            if (lastSnapshot.isNotBlank() || prefs.getString("latest_text", "").orEmpty().isNotBlank() || prefs.getString("capture_state", "") != "聊天识别已暂停；展开小云并主动开启")
+                clearCapture(prefs, "聊天识别已暂停；展开小云并主动开启")
             return
         }
-        val sourcePackage = root.packageName?.toString().orEmpty().ifBlank { eventPackage }
+        if (getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == true) {
+            clearCapture(prefs, "屏幕已锁定；解锁后自动恢复聊天文字读取")
+            return
+        }
+        val root = foregroundChatRoot()
+        if (root == null) {
+            clearCapture(prefs, "无障碍已连接，但没有可读的应用窗口；请检查系统无障碍与当前聊天页")
+            return
+        }
+        val sourcePackage = root.packageName?.toString().orEmpty()
         if (sourcePackage.isBlank() || sourcePackage == packageName ||
             sourcePackage.contains("inputmethod", true) ||
             sourcePackage.contains("keyboard", true) ||
-            sourcePackage == "com.android.systemui") return
+            sourcePackage == "com.android.systemui") {
+            clearCapture(prefs, "当前窗口不是聊天页面")
+            return
+        }
 
         // Only capture the explicitly supported chat apps. Do not collect unrelated screens.
         if (ChatAppAdapter.resolve(sourcePackage) == null) {
+            if(Cards.session.isNotEmpty())clearCapture(prefs,"已退出聊天页面")
+            Cards.switchTo("")
+            ChatHistoryStore.stop()
+            ocrScope = null
             if (sourcePackage != lastSourcePackage) {
                 lastSourcePackage = sourcePackage
                 lastSnapshot = ""
@@ -175,6 +263,8 @@ class ScreenReaderService : AccessibilityService() {
         }
 
         if (sourcePackage != lastSourcePackage) {
+            ChatHistoryStore.active()?.let { if (it.source != sourcePackage) ChatHistoryStore.stop() }
+            ocrScope = null
             lastSourcePackage = sourcePackage
             lastSnapshot = ""
             lastDraft = ""
@@ -199,8 +289,24 @@ class ScreenReaderService : AccessibilityService() {
             mainHandler.removeCallbacks(idleCheck)
         }
 
-        val uiState = inspectUi(root)
-        val composeActive = isSupportedChatApp(sourcePackage) && uiState.inputFocused && uiState.keyboardVisible
+        val weChat = if (sourcePackage == "com.tencent.mm") inspectWeChatWindow(root) else null
+        if (weChat != null) {
+            prefs.edit().putString("wechat_window_state", weChat.diagnostics).apply()
+            if (!weChat.decision.isConversation && !(weChat.ocrOnly && prefs.getBoolean("manual_screen_recognition",false) && ScreenCaptureGate.allowsAnalysis())) {
+                clearCapture(prefs, "微信当前页未确认是聊天会话（${weChat.diagnostics}）")
+                return
+            }
+        }
+
+        val inspectedUi = inspectUi(root)
+        val uiState = if (weChat != null) inspectedUi.copy(composerTop = weChat.composerTop) else inspectedUi
+        val priorRegion=activeImageRegion
+        activeImageRegion = uiState.imageRegion?.takeIf { region -> uiState.composerTop != null && region.bottom <= uiState.composerTop }?.let { Rect(it) }
+        if (priorRegion!=activeImageRegion) {
+            newestVisualFrame=android.os.SystemClock.elapsedRealtime()
+            prefs.edit().putString("latest_visual_evidence","").apply()
+        }
+        val composeActive = weChat?.ocrOnly != true && isSupportedChatApp(sourcePackage) && uiState.inputFocused && uiState.keyboardVisible
         prefs.edit().putBoolean("input_focused", uiState.inputFocused)
             .putBoolean("keyboard_visible", uiState.keyboardVisible)
             .putBoolean("compose_active", composeActive)
@@ -227,10 +333,25 @@ class ScreenReaderService : AccessibilityService() {
             }
         }
 
-        val (chatLines, contactName) = collectChatLines(root, prefs)
-        if (contactName.isNotBlank()) {
-            prefs.edit().putString("contact_display_name", contactName).apply()
+        val (visibleLines, contactName) = collectChatLines(root, prefs, uiState.composerTop)
+        val chatLines = if (weChat?.ocrOnly == true) emptyList() else visibleLines
+        val historyScope = ChatHistoryStore.Scope(sourcePackage, Cards.bound)
+        ChatHistoryStore.stopIfDifferent(historyScope)
+        val identity = "$sourcePackage/${root.windowId}/$contactName"
+        val oldScope = ocrScope
+        if ((Cards.session.isNotBlank() && Cards.session != identity) || (oldScope != null && (oldScope.sourcePackage != sourcePackage ||
+                oldScope.windowId != root.windowId || oldScope.contact != contactName))) {
+            clearCapture(prefs, "已切换聊天会话")
+            prefs.edit().putBoolean("compose_active", composeActive)
+                .putBoolean("input_focused", uiState.inputFocused)
+                .putLong("compose_active_at", if (composeActive) System.currentTimeMillis() else 0L).apply()
         }
+        Cards.switchTo(identity)
+        prefs.edit()
+            .putInt("accessibility_message_candidates", chatLines.size)
+            .putLong("accessibility_last_capture_at", System.currentTimeMillis())
+            .apply()
+        prefs.edit().putString("contact_display_name", contactName).putString("source_package",sourcePackage).apply()
         val transcript = chatLines.mapNotNull { line ->
             val normalized = normalizeChatText(line.text)
             if (normalized.isBlank()) null
@@ -238,17 +359,84 @@ class ScreenReaderService : AccessibilityService() {
         }.joinToString("\n")
         updateImageOpeners(transcript, uiState.imageDescriptions, prefs)
 
-        val snapshot = if (transcript.isBlank()) "" else
-            "[聊天应用包名] $sourcePackage\n" +
-                (if (contactName.isNotBlank()) "[当前聊天对象] $contactName\n" else "") +
-                transcript.takeLast(8800)
-        val changed = snapshot.isNotBlank() && snapshot != lastSnapshot
+        val header = "[聊天应用包名] $sourcePackage\n" +
+            (if (contactName.isNotBlank()) "[当前聊天对象] $contactName\n" else "")
+        val snapshot = if (transcript.isBlank()) "" else header + CoachReplyContract.recentChat(transcript,8800)
+        if (ScreenCaptureGate.historyPaused) {
+            // Scrolling old messages must never drive live suggestions, cloud calls or one-tap replies.
+            val historyOcrScope = if (ChatHistoryStore.active() == historyScope && contactName.isNotBlank() && uiState.composerTop != null)
+                CaptureScope(sourcePackage, root.windowId, contactName, snapshot, uiState.composerTop) else null
+            if (ocrScope != historyOcrScope) ocrScope = historyOcrScope
+            analysisGeneration++; idleGeneration++
+            analysisJob?.cancel(); idleJob?.cancel()
+            mainHandler.removeCallbacks(idleCheck)
+            historyAccessibilityKnown = chatLines.any { it.attribution.sender.label == "我" || it.attribution.sender.label == "对方" }
+            val ocrEnabled = prefs.getBoolean("manual_screen_recognition", false)
+            val count = if (ChatHistoryStore.active() == historyScope && contactName.isNotBlank() && uiState.composerTop != null &&
+                (historyAccessibilityKnown || !ocrEnabled)) {
+                val now = System.currentTimeMillis()
+                ChatHistoryStore.record(this, historyScope, chatLines.map {
+                    HistoryMessage(it.attribution.sender.label, normalizeChatText(it.text), it.visibleTime, now)
+                })
+            } else 0
+            lastSnapshot = ""
+            prefs.edit().putString("latest_text", "").putString("latest_analysis", "")
+                .putString("latest_ocr_text", "").putString("idle_openers", "")
+                .putBoolean("compose_active", false).putBoolean("input_focused", false)
+                .putString("analysis_state", AnalysisState.IDLE)
+                .putInt("history_count", if (count > 0) count else prefs.getInt("history_count", 0))
+                .putString("capture_state", if (ChatHistoryStore.active() != null) "正在整理可见历史；实时建议暂停" else "历史整理已停止；回到最新消息后手动恢复")
+                .apply()
+            return
+        }
+        val scope = if (contactName.isNotBlank() && uiState.composerTop != null)
+            CaptureScope(sourcePackage, root.windowId, contactName, snapshot, uiState.composerTop, chatLines.maxOfOrNull { it.bottom } ?: 0)
+            else null
+        // Only debounce empty nodes in the very same verified chat. Never carry a snapshot across a switch.
+        if (snapshot.isBlank() && scope != null && oldScope != null && oldScope.base.isNotBlank() &&
+            oldScope.sourcePackage == scope.sourcePackage && oldScope.windowId == scope.windowId &&
+            oldScope.contact == scope.contact && oldScope.composerTop == scope.composerTop) {
+            val now = android.os.SystemClock.elapsedRealtime()
+            if (emptyFrameScope !== oldScope) {
+                emptyFrameScope = oldScope
+                emptyFrameAt = now
+                mainHandler.postDelayed({ if (!destroyed && emptyFrameScope === oldScope) safeCaptureActiveWindow() }, 650L)
+            }
+            if (now - emptyFrameAt < 600L) {
+                prefs.edit().putBoolean("compose_active",false).putString("capture_state","本次文字为空，正在复核同一会话").apply()
+                return
+            }
+        }
+        emptyFrameScope = null
+        if (scope != ocrScope) {
+            ocrScope = scope
+            prefs.edit().putString("latest_ocr_text", "").putString("latest_visual_evidence", "").putInt("ocr_message_candidates", 0).apply()
+            if (snapshot.isNotBlank() && snapshot == lastSnapshot && prefs.getString("latest_text", "") != snapshot) {
+                lastSnapshot = ""
+            }
+            if (snapshot.isBlank()) {
+                lastSnapshot = ""
+                analysisGeneration++
+                analysisJob?.cancel()
+                idleGeneration++
+                idleJob?.cancel()
+                mainHandler.removeCallbacks(idleCheck)
+                prefs.edit().putString("latest_text", "").putString("latest_analysis", "")
+                    .putString("idle_openers", "").putString("last_incoming_message", "").apply()
+            }
+        }
+        if (snapshot.isBlank() && scope == null && lastSnapshot.isNotBlank()) {
+            clearCapture(prefs, "当前未读到聊天文字，可使用读相册截图")
+            return
+        }
+        val changed = snapshot.isNotBlank() && (ConversationSnapshot.from(snapshot,Cards.session).fingerprint != ConversationSnapshot.from(lastSnapshot,Cards.session).fingerprint || prefs.getString("latest_text", "").isNullOrBlank())
         if (changed) {
             lastSnapshot = snapshot
             prefs.edit()
                 .putString("latest_text", snapshot)
+                .putString("latest_analysis", "")
                 .putString("source_package", sourcePackage)
-                .putString("capture_state", "已读取聊天文字 · 每2秒采集，稳定后分析")
+                .putString("capture_state", "已读取聊天文字 · 本地分析中")
                 .putLong("captured_at", System.currentTimeMillis())
                 .putString("suggestion_mode", "reply")
                 .putString("idle_openers", "").apply()
@@ -285,14 +473,20 @@ class ScreenReaderService : AccessibilityService() {
                     .putString("idle_openers", "")
                     .putString("suggestion_mode", "reply").apply()
             }
-        } else if (composeActive && !lastComposeActive && snapshot.isNotBlank()) {
+        } else if (composeActive && !lastComposeActive && !prefs.getString("latest_text","").isNullOrBlank()) {
             // Opening the compose box/keyboard must refresh advice even if messages did not change.
             prefs.edit().putString("suggestion_mode", "reply")
                 .putString("idle_openers", "").apply()
-            scheduleAnalysis(snapshot, prefs)
+            scheduleAnalysis(prefs.getString("latest_text","").orEmpty(), prefs)
         } else if (snapshot.isBlank()) {
-            prefs.edit().putString("capture_state",
-                "无障碍服务运行中，但此页面未向系统开放可读取聊天文字；可尝试开启截图识别").apply()
+            val state = when {
+                weChat?.ocrOnly == true -> "已确认微信标题和聊天信息按钮，仅用截图识别"
+                scope == null -> "未读到消息，缺少" + (if (contactName.isBlank()) "聊天标题" else "输入栏位置") + "；请打开单聊并点一下输入框"
+                !prefs.getString("latest_ocr_text", "").isNullOrBlank() -> "正在使用截图识别的聊天文字"
+                prefs.getBoolean("manual_screen_recognition", false) -> "已确认聊天页，等待截图文字；请把小云移开消息区"
+                else -> "未读到消息，请开启截图识别"
+            }
+            prefs.edit().putString("capture_state", state).apply()
         }
         lastFocusState = uiState.inputFocused
         lastComposeActive = composeActive
@@ -302,8 +496,10 @@ class ScreenReaderService : AccessibilityService() {
         snapshot: String,
         prefs: android.content.SharedPreferences
     ) {
-        if (snapshot.isBlank()) return
+        if (snapshot.isBlank() || !ScreenCaptureGate.allowsAnalysis()) return
         val generation = ++analysisGeneration
+        val epoch = Cards.epoch
+        val startTime = android.os.SystemClock.elapsedRealtime()
         analysisJob?.cancel()
         prefs.edit()
             .putString("suggestion_mode", "reply")
@@ -313,49 +509,77 @@ class ScreenReaderService : AccessibilityService() {
         analysisJob = serviceScope.launch {
             // Coalesce accessibility-event bursts. Capture may poll every 2 seconds,
             // but model inference should wait for a stable snapshot.
-            delay(1_400L)
-            if (generation != analysisGeneration) return@launch
+            delay(180L)
+            if (epoch != Cards.epoch || generation != analysisGeneration || !ScreenCaptureGate.allowsAnalysis()) return@launch
             // Local reasoning is allowed whenever chat text is available.
             // compose_active is checked only before the optional paid cloud enhancement.
             // Merge the two vertically ordered views by their shared message lines.
             // Never append the entire OCR transcript after accessibility text: doing so
             // falsely makes OCR's last line the newest message even when it is stale.
-            val ocrSupplement = prefs.getString("latest_ocr_text", "").orEmpty()
-                .lineSequence()
-                .filter { it.isNotBlank() && !isAssistantOverlayText(it) }
-                .joinToString("\n")
-            val mergedSnapshot = TranscriptMerger.merge(snapshot, ocrSupplement)
-            val combinedContext = listOf(
-                "[当前聊天窗口文字，按本地消息归属规则标注说话人]",
-                mergedSnapshot
-            ).filter { it.isNotBlank() }.joinToString("\n").takeLast(9000)
+            val mergedSnapshot = prefs.getString("latest_text", "").orEmpty()
+            if (mergedSnapshot.isBlank()) return@launch
+            val header = mergedSnapshot.lineSequence().filter {
+                it.startsWith("[聊天应用包名] ") || it.startsWith("[当前聊天对象] ")
+            }.take(2).joinToString("\n")
+            val snap = ConversationSnapshot.from(mergedSnapshot, Cards.bound, generation)
+            Cards.remember(this@ScreenReaderService,snap)
+            val card=Cards.current(this@ScreenReaderService)
+            val name=prefs.getString("contact_display_name","").orEmpty()
+            val opt=Cards.options(this@ScreenReaderService,card,Guidance.group(name))
+            val special=Guidance.decide(snap.rows,opt)
+            val combinedContext = "[聊天应用包名] "+snap.platform+"\n"+
+                (if(snap.person.isBlank()) "" else "[当前聊天对象] "+snap.person+"\n")+
+                CoachReplyContract.recentChat(mergedSnapshot, 8200)
+            prefs.edit().putInt("generation",generation).putInt("messageCount",snap.rows.size)
+                .putInt("unknownCount",snap.rows.count{it.startsWith("未知：")}).apply()
 
             // Always put a local answer on screen first. A slow or failed cloud request
             // must never leave the panel empty or stuck on "analyzing".
             prefs.edit().putString("analysis_state", AnalysisState.LOCAL_RUNNING).apply()
             val localResult = runCatching {
-                LocalAiEngine.analyze(this@ScreenReaderService, combinedContext)
+                special?.display() ?: LocalAiEngine.analyze(this@ScreenReaderService, combinedContext, useModel = false)
             }
+            localResult.exceptionOrNull()?.let { if (it is kotlinx.coroutines.CancellationException) throw it }
             localResult.onFailure { error ->
                 Log.w("GrokSocial", "Local analysis failed; using safe fallback", error)
             }
-            val localFallback = localResult.getOrElse { error ->
+            var localFallback = localResult.getOrElse { error ->
                 "本机分析暂不可用：${error.message ?: "未识别到可用聊天内容"}\n" +
                     "建议：请确认聊天文字已读取，并核对消息发送者归属。"
             }
-            if (generation != analysisGeneration) return@launch
+            if (epoch != Cards.epoch || generation != analysisGeneration) return@launch
             prefs.edit()
+                .putLong("firstMs",android.os.SystemClock.elapsedRealtime()-startTime)
                 .putString("latest_analysis", localFallback)
                 .putString("analysis_state", if (localResult.isSuccess) AnalysisState.LOCAL_READY else AnalysisState.FAILED)
                 .putLong("analysis_at", System.currentTimeMillis())
                 .apply()
             sendBroadcast(Intent(ACTION_ANALYSIS_UPDATED).setPackage(packageName))
 
-            RelationshipProfile.recordInteractionEvidence(
-                this@ScreenReaderService, snapshot,
-                prefs.getString("contact_display_name", "").orEmpty().ifBlank { RelationshipProfile.load(this@ScreenReaderService).contactName }
-            )
-            if (!prefs.getBoolean("compose_active", false) ||
+            if(special!=null) {
+                mainHandler.removeCallbacks(idleCheck)
+                prefs.edit().putString("analysis_state",AnalysisState.COMPLETE_LOCAL).apply()
+                return@launch
+            }
+            delay(1_220L)
+            if (epoch != Cards.epoch || generation != analysisGeneration || !ScreenCaptureGate.allowsAnalysis()) return@launch
+            if (LocalModelRuntime.state.value.status == LocalModelRuntime.Status.LOADING) {
+                withTimeoutOrNull(12_000L) { LocalModelRuntime.state.first { it.status != LocalModelRuntime.Status.LOADING } }
+                if (epoch != Cards.epoch || generation != analysisGeneration || !ScreenCaptureGate.allowsAnalysis()) return@launch
+            }
+            if (LocalModelRuntime.isReady && LatestMessageGate.canReply(combinedContext)) {
+                val enhanced = withTimeoutOrNull(25_000L) {
+                    LocalAiEngine.analyze(this@ScreenReaderService, combinedContext)
+                }
+                if (epoch != Cards.epoch || generation != analysisGeneration) return@launch
+                if (enhanced != null && enhanced.startsWith("【本地大模型") && CoachReplyContract.replyOptions(enhanced).any { Guidance.safe(it) }) {
+                    localFallback = enhanced
+                    prefs.edit().putString("latest_analysis", localFallback)
+                        .putLong("analysis_at", System.currentTimeMillis()).apply()
+                    sendBroadcast(Intent(ACTION_ANALYSIS_UPDATED).setPackage(packageName))
+                }
+            }
+            if (!ScreenCaptureGate.allowsAnalysis() || !LatestMessageGate.canReply(combinedContext) || !prefs.getBoolean("compose_active", false) ||
                 !prefs.getBoolean("deepseek_enabled", false)) {
                 prefs.edit().putString("analysis_state", if (localResult.isSuccess) AnalysisState.COMPLETE_LOCAL else AnalysisState.COMPLETE_LOCAL_FALLBACK).apply()
                 return@launch
@@ -365,11 +589,13 @@ class ScreenReaderService : AccessibilityService() {
             val cloudResult = runCatching {
                 DeepSeekClient.analyze(this@ScreenReaderService, combinedContext, "reply")
             }
-            if (generation != analysisGeneration) return@launch
+            cloudResult.exceptionOrNull()?.let { if (it is kotlinx.coroutines.CancellationException) throw it }
+            if (epoch != Cards.epoch || generation != analysisGeneration || !prefs.getBoolean("compose_active", false) ||
+                !prefs.getBoolean("deepseek_enabled", false)) return@launch
 
             val finalResult = cloudResult.fold(
                 onSuccess = { response ->
-                    val failed = response.startsWith("DeepSeek 请求失败") ||
+                    val failed = CoachReplyContract.replyOptions(response).none { Guidance.safe(it) } || response.startsWith("DeepSeek 请求失败") ||
                         response.contains("没有可用的 API Key") ||
                         response.contains("返回了空结果")
                     if (failed) {
@@ -395,52 +621,87 @@ class ScreenReaderService : AccessibilityService() {
         value.replace(Regex("[\\r\\n\\t ]+"), " ").trim()
 
 
-    private fun collectChatLines(root: AccessibilityNodeInfo, prefs: android.content.SharedPreferences): Pair<List<ChatLine>, String> {
+    private fun collectChatLines(root: AccessibilityNodeInfo, prefs: android.content.SharedPreferences, composerTop: Int?): Pair<List<ChatLine>, String> {
+        var nodeCount=0
+        val avatars = mutableListOf<MessageAttribution.Avatar>()
         val found = mutableListOf<ChatLine>()
         val headerCandidates = mutableListOf<ChatLine>()
-        val width = resources.displayMetrics.widthPixels
-        val height = resources.displayMetrics.heightPixels
+        val timeLabels = mutableListOf<Pair<Int, String>>()
+        val metrics = realDisplayMetrics()
+        val width = metrics.widthPixels
+        val height = metrics.heightPixels
 
         fun visit(node: AccessibilityNodeInfo?, depth: Int) {
-            if (node == null || depth > 22 || found.size >= 180) return
+            if (node == null || depth > 64 || ++nodeCount > 5000) return
             // Never ingest nodes owned by Grok Social itself. The floating coach is
             // drawn above the chat app and must not become part of the conversation.
             if (node.packageName?.toString() == packageName) return
             val editable = node.isPassword || node.isEditable ||
                 node.className?.toString()?.contains("EditText", true) == true
-            if (!editable) {
+            if (!editable && node.isVisibleToUser) {
                 val raw = node.text?.toString()?.trim().orEmpty()
                 val desc = node.contentDescription?.toString()?.trim().orEmpty()
+                if (desc.endsWith("头像") && node.className?.toString()?.contains("Image") == true) {
+                    val b = Rect().also { node.getBoundsInScreen(it) }
+                    avatars.add(MessageAttribution.Avatar(b.left,b.top,b.right,b.bottom))
+                    return
+                }
                 val value = when {
-                    raw.length in 2..500 -> raw
-                    raw.isBlank() && desc.length in 2..120 -> desc
+                    raw.length in 1..500 -> raw
+                    raw.isBlank() && desc.length in 1..120 -> desc
                     else -> ""
                 }
-                if (value.isNotBlank() && !looksSensitive(value) && !isUiChrome(value) && !isAssistantOverlayText(value)) {
+                var timestampNode = false
+                if (value.isNotBlank() && ChatHistoryCore.isVisibleTimeLabel(value)) {
+                    val timeBounds = Rect()
+                    node.getBoundsInScreen(timeBounds)
+                    val centerX = (timeBounds.left + timeBounds.right) / 2
+                    if (kotlin.math.abs(centerX - width / 2) <= width * 0.15f &&
+                        timeBounds.top >= height * 0.14f && timeBounds.bottom <= (composerTop ?: (height * 0.82f).toInt())) {
+                        timestampNode = true
+                        if (timeLabels.none { kotlin.math.abs(it.first - timeBounds.top) <= 12 && it.second == value })
+                            timeLabels.add(timeBounds.top to value)
+                    }
+                }
+                if (value.isNotBlank() && !timestampNode && (!looksSensitive(value) || (value.contains("验证码") && value.none{it.isDigit()} && value.length<40)) && !isUiChrome(value) && !isAssistantOverlayText(value)) {
                     val bounds = Rect()
                     runCatching { node.getBoundsInScreen(bounds) }
                     if (bounds.width() > 0 && bounds.height() > 0) {
                         val hintParts = mutableListOf<String>()
                         var ancestor: AccessibilityNodeInfo? = node
                         var ancestorDepth = 0
-                        while (ancestor != null && ancestorDepth < 5) {
+                        while (ancestor != null && ancestorDepth < 6) {
                             hintParts += ancestor.viewIdResourceName.orEmpty()
-                            hintParts += ancestor.contentDescription?.toString().orEmpty()
+                            ancestor.contentDescription?.toString()?.takeIf { it != value && it.length <= 48 }?.let { hintParts += it }
                             hintParts += ancestor.className?.toString().orEmpty()
                             ancestor = ancestor.parent
                             ancestorDepth++
                         }
-                        val attribution = MessageAttribution.classify(
-                            bounds.left, bounds.right, width, hintParts.joinToString(" ")
-                        )
-                        val line = ChatLine(value, bounds.left, bounds.top, bounds.right, bounds.bottom, attribution)
-                        if (bounds.top < height * 0.17f && bounds.width() < width * 0.85f &&
-                            value.length in 2..32 && !value.contains("\n")) {
-                            headerCandidates.add(line)
+                        val semanticPath = hintParts.joinToString(" ")
+                        // Contact title is collected separately from message candidates.
+                        if (bounds.top >= 0 && bounds.top < height * 0.17f &&
+                            bounds.width() < width * 0.85f && value.length in 1..32 && !value.contains("\n")) {
+                            val titleAttribution = MessageAttribution.classify(bounds.left, bounds.right, width, semanticPath)
+                            headerCandidates.add(ChatLine(value, bounds.left, bounds.top, bounds.right, bounds.bottom, titleAttribution))
                         }
-                        if (bounds.top >= height * 0.12f && bounds.bottom <= height * 0.92f &&
-                            bounds.width() < width * 0.92f) {
-                            found.add(line)
+                        val decision = ChatBubbleClassifier.classify(
+                            ChatBubbleClassifier.Candidate(
+                                text = value, top = bounds.top, bottom = bounds.bottom,
+                                left = bounds.left, right = bounds.right,
+                                screenWidth = width, screenHeight = height,
+                                className = node.className?.toString().orEmpty(),
+                                clickable = node.isClickable, editable = editable,
+                                contentDescriptionOnly = raw.isBlank(), semanticPath = semanticPath,
+                                chatBottom = composerTop
+                            )
+                        )
+                        if (decision.accepted) {
+                            val attribution = MessageAttribution.classify(
+                                bounds.left, bounds.right, width, semanticPath
+                            )
+                            val line = ChatLine(value, bounds.left, bounds.top, bounds.right, bounds.bottom, attribution)
+
+                            if (bounds.width() < width * 0.92f) found.add(line)
                         }
                     }
                 }
@@ -449,6 +710,7 @@ class ScreenReaderService : AccessibilityService() {
         }
         visit(root, 0)
 
+        prefs.edit().putInt("nodeCount",nodeCount).apply()
         // Accessibility trees often expose the same bubble text through nested
         // parent/child nodes. Merge same-text nodes that occupy the same visual row,
         // while preserving repeated messages on different rows.
@@ -476,8 +738,14 @@ class ScreenReaderService : AccessibilityService() {
                 acc
             }
             .takeLast(60)
-        val corrected = unique.map { line ->
-            val correction = prefs.getString("sender_override_${normalizeChatText(line.text).hashCode()}", "").orEmpty()
+        val contact = headerCandidates
+            .filter { it.text.length in 1..32 && it.text !in setOf("+", "＋", "…", "⋯", "···", "返回", "聊天信息", "查看聊天信息", "聊天详情", "群聊信息", "更多功能") }
+            .sortedWith(compareBy<ChatLine> { it.top }.thenBy { kotlin.math.abs((it.left + it.right) / 2 - width / 2) })
+            .firstOrNull()?.text.orEmpty()
+        val corrected = unique.map { rawLine ->
+            val line = rawLine.copy(attribution = MessageAttribution.withAvatar(rawLine.attribution,
+                rawLine.left, rawLine.right, rawLine.top, rawLine.bottom, width, avatars))
+            val correction = prefs.getString(MessageAttribution.correctionKey(root.packageName?.toString().orEmpty(), Cards.bound.ifBlank{contact}, normalizeChatText(line.text)), "").orEmpty()
             val sender = when (correction) {
                 "ME" -> MessageAttribution.Sender.ME
                 "OTHER" -> MessageAttribution.Sender.OTHER
@@ -488,13 +756,129 @@ class ScreenReaderService : AccessibilityService() {
                 attribution = MessageAttribution.Result(sender, 100, "用户手动纠正")
             )
         }
-        val contact = headerCandidates
-            .filter { it.text.length in 2..24 }
-            .sortedWith(compareBy<ChatLine> { it.top }.thenBy { kotlin.math.abs((it.left + it.right) / 2 - width / 2) })
-            .firstOrNull()?.text.orEmpty()
-        return corrected to contact
+        val timed = corrected.map { line -> line.copy(visibleTime = timeLabels.filter { it.first < line.top }.maxByOrNull { it.first }?.second.orEmpty()) }
+        return timed to contact
     }
 
+    private data class WeChatWindowInspection(
+        val decision: WeChatChatWindowDetector.Decision,
+        val composerTop: Int?,
+        val diagnostics: String,
+        val ocrOnly: Boolean
+    )
+
+    @Suppress("DEPRECATION")
+    private fun realDisplayMetrics(): DisplayMetrics = DisplayMetrics().also {
+        (getSystemService(WINDOW_SERVICE) as WindowManager).defaultDisplay.getRealMetrics(it)
+    }
+
+    /**
+     * Calculate the visible app viewport from actual screen coordinates, not an
+     * arbitrary fraction of the display. A resized chat can end above the IME.
+     * When an OEM does not expose the edit node, conversation-specific toolbar
+     * controls or semantic message structure can independently confirm the page.
+     */
+    private fun inspectWeChatWindow(root: AccessibilityNodeInfo): WeChatWindowInspection {
+        val metrics = realDisplayMetrics()
+        val width = metrics.widthPixels
+        val height = metrics.heightPixels
+        val rootBounds = Rect().also { root.getBoundsInScreen(it) }
+        val viewportTop = rootBounds.top.coerceIn(0, (height - 1).coerceAtLeast(0))
+        val appBottom = rootBounds.bottom.takeIf { it > viewportTop }?.coerceAtMost(height) ?: height
+        val ime = runCatching { windows.filter { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD } }.getOrDefault(emptyList())
+        val imeTop = ime.mapNotNull { window ->
+            val bounds = Rect().also { window.getBoundsInScreen(it) }
+            bounds.top.takeIf { it > viewportTop && it < height && bounds.height() > 0 }
+        }.minOrNull()
+        val viewportBottom = minOf(appBottom, imeTop ?: appBottom)
+        val keyboardVisible = imeTop != null
+        var composerTop: Int? = null
+        var editableCount = 0
+        var hasConversationTitle = false
+        var hasBubbleLikeText = false
+        var hasMessageSemantics = false
+        var hasConversationInfo = false
+        var hasSearchField = false
+        val toolbar = mutableMapOf<String, Int>()
+        val stack = ArrayDeque<AccessibilityNodeInfo>()
+        stack.addLast(root)
+        var visited = 0
+        while (stack.isNotEmpty() && visited < 5000) {
+            visited++
+            val node = stack.removeLast()
+            if (node.isVisibleToUser && node.packageName?.toString() != packageName) {
+                val bounds = Rect()
+                runCatching { node.getBoundsInScreen(bounds) }
+                val cls = node.className?.toString().orEmpty()
+                val value = node.text?.toString()?.trim().orEmpty()
+                val description = node.contentDescription?.toString()?.trim().orEmpty()
+                val editable = !node.isPassword && (node.isEditable || cls.contains("EditText", true))
+                if (editable) {
+                    editableCount++
+                    val isSearch = listOf(description, node.hintText?.toString().orEmpty()).any {
+                        it.startsWith("搜索") || it.equals("search", true)
+                    }
+                    if (isSearch || (bounds.height() > 0 &&
+                            bounds.top < viewportTop + (viewportBottom - viewportTop) * 0.20f))
+                        hasSearchField = true
+                    if (!isSearch && bounds.width() > 0 && WeChatChatWindowDetector.composerAtBottom(
+                            bounds.top, bounds.bottom, viewportTop, viewportBottom,
+                            node.isFocused || node.isAccessibilityFocused
+                        )) composerTop = maxOf(composerTop ?: 0, bounds.top)
+                }
+                val title = value.ifBlank { description }
+                if (title !in setOf("查看聊天信息","聊天详情","群聊信息") && title.length in 1..32 && !isUiChrome(title) && title !in setOf("+", "＋", "…", "⋯", "···") &&
+                    bounds.height() > 0 && bounds.top >= viewportTop && bounds.top < viewportTop + height * 0.16f &&
+                    bounds.width() < width * 0.85f)
+                    hasConversationTitle = true
+                if (bounds.top >= viewportTop && bounds.top < viewportTop + height * 0.16f &&
+                    listOf(value, description).any { it.trim() in setOf("聊天信息", "查看聊天信息", "群聊信息", "聊天详情") })
+                    hasConversationInfo = true
+                val role = if (editable) null else (WeChatChatWindowDetector.toolbarRole(description)
+                    ?: WeChatChatWindowDetector.toolbarRole(value))
+                if (role != null && bounds.width() > 0 && WeChatChatWindowDetector.composerAtBottom(
+                        bounds.top, bounds.bottom, viewportTop, viewportBottom, true
+                    )) toolbar[role] = minOf(toolbar[role] ?: bounds.top, bounds.top)
+                if (!editable && value.length in 1..500 && !isUiChrome(value) &&
+                    bounds.top >= viewportTop + height * 0.14f &&
+                    bounds.bottom <= viewportBottom && bounds.width() < width * 0.92f &&
+                    bounds.width() >= 12 && bounds.height() >= 10) {
+                    hasBubbleLikeText = true
+                    val semantic = buildList {
+                        var ancestor: AccessibilityNodeInfo? = node
+                        repeat(5) {
+                            val item = ancestor ?: return@repeat
+                            add(item.viewIdResourceName.orEmpty())
+                            add(item.contentDescription?.toString().orEmpty())
+                            ancestor = item.parent
+                        }
+                    }.joinToString(" ").lowercase()
+                    if (listOf("message_content", "msg_content", "chat_item", "bubble", "message_list", "聊天消息", "消息气泡").any { semantic.contains(it) })
+                        hasMessageSemantics = true
+                }
+            }
+            for (i in 0 until node.childCount) node.getChild(i)?.let { stack.addLast(it) }
+        }
+        val hasChatToolbar = toolbar.size >= 2 && toolbar.keys.any { it == "voice" || it == "emoji" || it == "more" }
+        val decision = WeChatChatWindowDetector.classify(
+            WeChatChatWindowDetector.Signals(
+                composerTop != null, hasConversationTitle, hasBubbleLikeText,
+                hasChatToolbar, keyboardVisible, hasMessageSemantics, hasSearchField, hasConversationInfo, toolbar.isNotEmpty()
+            )
+        )
+        // Without a recognised editable node, exclude the toolbar row or a
+        // conservative composer band above the confirmed keyboard from OCR.
+        val fallbackTop = if (hasChatToolbar) toolbar.values.minOrNull()
+            else if (toolbar.isNotEmpty()) toolbar.values.minOrNull()
+            else if ((keyboardVisible && hasMessageSemantics) || (hasConversationInfo && hasBubbleLikeText))
+                viewportBottom - (metrics.density * 84).toInt()
+            else null
+        val ocrOnly = !decision.isConversation && !hasSearchField && hasConversationInfo && hasConversationTitle && editableCount == 0
+        val confirmedTop = if (decision.isConversation) (composerTop ?: fallbackTop)
+            else if (ocrOnly) (viewportBottom - (metrics.density * 84).toInt()).coerceAtLeast(1) else null
+        val diagnostics = "${decision.reason}；输入节点 ${editableCount}，工具栏 ${toolbar.size}，标题 ${if (hasConversationTitle) 1 else 0}，键盘 ${if (keyboardVisible) 1 else 0}"
+        return WeChatWindowInspection(decision, confirmedTop, diagnostics, ocrOnly)
+    }
     private fun isSupportedChatApp(packageName: String): Boolean =
         ChatAppAdapter.resolve(packageName) != null
 
@@ -513,7 +897,7 @@ class ScreenReaderService : AccessibilityService() {
             "正在结合刚才的聊天内容", "分析模式", "局势判断", "节奏建议",
             "首选回复", "轻松备选", "直接备选", "一句话拆解",
             "表达策略", "情绪价值", "人设一致性", "互动投入",
-            "关系阶段", "识别统计", "本地军师", "本地识别待确认"
+            "关系阶段", "阶段话题", "复制阶段话题", "标记已聊清", "讨论进度", "历史整理", "聊天识别", "小云聊天", "识别统计", "本地军师", "本地识别待确认"
         )
         return markers.any { it.lowercase() in v }
     }
@@ -521,7 +905,7 @@ class ScreenReaderService : AccessibilityService() {
     private fun isUiChrome(value: String): Boolean {
         val v = value.trim()
         val exact = setOf(
-            "发送", "语音", "按住说话", "更多", "表情", "图片", "相册", "拍摄",
+            "＋", "+", "发送", "语音", "按住说话", "更多", "表情", "图片", "相册", "拍摄",
             "返回", "搜索", "设置", "聊天信息", "消息", "通讯录", "发现", "我",
             "正在输入", "输入消息", "输入内容", "按住 说话", "取消", "完成"
         )
@@ -534,11 +918,18 @@ class ScreenReaderService : AccessibilityService() {
         val keyboardVisible = runCatching { windows.any { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD } }.getOrDefault(false)
         var focused = false
         var draft = ""
+        var composerTop: Int? = null
         val descriptions = mutableListOf<String>()
+        val imageRegions = mutableListOf<Rect>()
+        val metrics = realDisplayMetrics()
         fun visit(node: AccessibilityNodeInfo?, depth: Int) {
-            if (node == null || depth > 20 || descriptions.size > 40) return
+            if (node == null || depth > 64) return
             val editable = node.isEditable || node.className?.toString()?.contains("EditText", true) == true
-            if (editable) {
+            if (editable && node.isVisibleToUser) {
+                val bounds = Rect()
+                node.getBoundsInScreen(bounds)
+                if (!node.isPassword && bounds.top > resources.displayMetrics.heightPixels * 0.30f &&
+                    bounds.height() > 0 && (composerTop == null || bounds.top > composerTop!!)) composerTop = bounds.top
                 if (node.isFocused || node.isAccessibilityFocused) focused = true
                 if (draft.isBlank()) draft = node.text?.toString().orEmpty()
             }
@@ -546,12 +937,19 @@ class ScreenReaderService : AccessibilityService() {
             val desc = node.contentDescription?.toString().orEmpty()
             if (desc.isNotBlank() && (cls.contains("Image", true) || desc.contains("照片") ||
                     desc.contains("图片") || desc.contains("头像") || desc.contains("相册"))) {
-                descriptions.add(desc.take(120))
+                if (descriptions.size < 40) descriptions.add(desc.take(120))
+                if (listOf("图片","照片","表情包","表情图片","photo","image message").any { it in desc } &&
+                    listOf("头像","按钮","相册","背景").none { it in desc }) {
+                    val bounds = Rect(); node.getBoundsInScreen(bounds)
+                    if (bounds.width() >= metrics.widthPixels * 0.14f && bounds.height() >= metrics.widthPixels * 0.12f &&
+                        bounds.top >= metrics.heightPixels * 0.14f && bounds.bottom <= metrics.heightPixels * 0.86f &&
+                        bounds.left >= 0 && bounds.right <= metrics.widthPixels) imageRegions.add(bounds)
+                }
             }
             for (i in 0 until node.childCount) visit(node.getChild(i), depth + 1)
         }
         visit(root, 0)
-        return UiState(focused, draft, keyboardVisible, descriptions.distinct())
+        return UiState(focused, draft, keyboardVisible, descriptions.distinct(), composerTop, imageRegions.maxByOrNull { it.bottom })
     }
 
     private fun updateImageOpeners(snapshot: String, descriptions: List<String>, prefs: android.content.SharedPreferences) {
@@ -584,7 +982,8 @@ class ScreenReaderService : AccessibilityService() {
     }
 
     private fun fillInput(text: String): Boolean {
-        val root = rootInActiveWindow ?: return false
+        val root = foregroundChatRoot() ?: return false
+        if (!isSupportedChatApp(root.packageName?.toString().orEmpty())) return false
         val nodes = mutableListOf<AccessibilityNodeInfo>()
         fun find(node: AccessibilityNodeInfo?, depth: Int) {
             if (node == null || depth > 18 || nodes.size > 100) return
@@ -593,7 +992,8 @@ class ScreenReaderService : AccessibilityService() {
         }
         find(root, 0)
         val target = nodes.firstOrNull { it.isFocused } ?: nodes.firstOrNull { it.isAccessibilityFocused }
-            ?: nodes.lastOrNull() ?: return false
+            ?: return false
+        if (target.text?.isNotBlank()==true && !target.isShowingHintText) return false
         return runCatching {
             val args = Bundle().apply {
                 putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
@@ -604,11 +1004,12 @@ class ScreenReaderService : AccessibilityService() {
     }
 
     override fun onInterrupt() {
-        getSharedPreferences("local_screen_context", MODE_PRIVATE).edit()
+        livePrefs().edit()
             .putString("capture_state", "无障碍读取被系统中断").apply()
     }
 
     override fun onDestroy() {
+        if(activeInstance===this) clearCapture(livePrefs(),"无障碍服务已停止")
         destroyed = true
         analysisGeneration++
         idleGeneration++
@@ -618,7 +1019,7 @@ class ScreenReaderService : AccessibilityService() {
         analysisJob?.cancel()
         idleJob?.cancel()
         serviceScope.cancel()
-        getSharedPreferences("local_screen_context", MODE_PRIVATE).edit()
+        livePrefs().edit()
             .putBoolean("compose_active", false).putLong("compose_active_at", 0L).apply()
         super.onDestroy()
     }
@@ -628,8 +1029,128 @@ class ScreenReaderService : AccessibilityService() {
         const val ACTION_ANALYSIS_UPDATED = "com.suncli.groksocial.ANALYSIS_UPDATED"
         @Volatile private var activeInstance: ScreenReaderService? = null
 
+        fun verify(expected:String, epoch:Int):Boolean {
+            val s=activeInstance ?: return false
+            if (!ScreenCaptureGate.allowsAnalysis() || expected.isBlank() || epoch!=Cards.epoch) return false
+            s.safeCaptureActiveWindow()
+            return epoch==Cards.epoch && expected==s.livePrefs().getString("latest_text","") && ScreenCaptureGate.allowsAnalysis()
+        }
+        fun isConnected(): Boolean = activeInstance?.destroyed == false
+        fun currentOcrScope(): CaptureScope? = activeInstance?.ocrScope
+        fun currentImageRegion(scope: CaptureScope): Rect? = activeInstance?.let { if (it.ocrScope === scope && ScreenCaptureGate.allowsAnalysis()) it.activeImageRegion?.let(::Rect) else null }
+        fun acceptVisualEvidence(scope: CaptureScope, evidence: String, frameAt: Long) {
+            val service = activeInstance ?: return
+            service.mainHandler.post {
+                if (!ScreenCaptureGate.allowsAnalysis() || service.destroyed || !CaptureScope.accepts(scope, service.ocrScope, frameAt, android.os.SystemClock.elapsedRealtime())) return@post
+                if (frameAt < service.newestVisualFrame) return@post
+                service.newestVisualFrame = frameAt
+                service.livePrefs().edit().putString("latest_visual_evidence", evidence.take(650)).apply()
+            }
+        }
+
+        fun invalidateOcr() {
+            val service = activeInstance ?: return
+            service.mainHandler.post {
+                if (service.destroyed) return@post
+                val prefs = service.livePrefs()
+                if (service.getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == true) {
+                    service.clearCapture(prefs, "屏幕已锁定；解锁后自动恢复聊天文字读取")
+                    return@post
+                }
+                val hadOcr = !prefs.getString("latest_ocr_text", "").isNullOrBlank()
+                prefs.edit().putString("latest_ocr_text", "").putInt("ocr_message_candidates", 0).apply()
+                if (hadOcr) {
+                    service.analysisGeneration++
+                    service.analysisJob?.cancel()
+                    val base = service.ocrScope?.base.orEmpty()
+                    prefs.edit().putString("latest_text", base).putString("latest_analysis", "").apply()
+                    if (base.isNotBlank()) service.scheduleAnalysis(base, prefs)
+                }
+            }
+        }
+
+        fun acceptHistoryOcr(scope: CaptureScope, rows: List<HistoryMessage>, frameAt: Long) {
+            val service = activeInstance ?: return
+            service.mainHandler.post {
+                if (service.destroyed || !ScreenCaptureGate.canRead() || !ScreenCaptureGate.historyPaused) return@post
+                val prefs = service.livePrefs()
+                if (!prefs.getBoolean("manual_screen_recognition", false)) return@post
+                val target = ChatHistoryStore.Scope(scope.sourcePackage, Cards.bound)
+                if (ChatHistoryStore.active() != target) return@post
+                service.safeCaptureActiveWindow()
+                if (ChatHistoryStore.active() != target ||
+                    !CaptureScope.accepts(scope, service.ocrScope, frameAt, android.os.SystemClock.elapsedRealtime())) return@post
+                val size = if (service.historyAccessibilityKnown) ChatHistoryStore.enrichOcr(service,target,rows)
+                    else ChatHistoryStore.record(service,target,rows)
+                prefs.edit().putInt("history_count",size).putInt("ocr_message_candidates",rows.size).apply()
+            }
+        }
+
+        fun acceptOcr(scope: CaptureScope, rawText: String, count: Int, frameAt: Long, tops: List<Int> = emptyList()) {
+            val service = activeInstance ?: return
+            service.mainHandler.post {
+                if (service.destroyed) return@post
+                val prefs = service.livePrefs()
+                if (!ScreenCaptureGate.allowsAnalysis() || !prefs.getBoolean("manual_screen_recognition", false)) return@post
+                service.safeCaptureActiveWindow()
+                if (!CaptureScope.accepts(scope, service.ocrScope, frameAt, android.os.SystemClock.elapsedRealtime())) return@post
+                if (frameAt < service.newestOcrFrame) return@post
+                service.newestOcrFrame = frameAt
+                val previous = prefs.getString("latest_ocr_text", "").orEmpty()
+                val text = rawText.lines().joinToString("\n") { row ->
+                    val body = row.substringAfter("：","")
+                    val key = MessageAttribution.correctionKey(scope.sourcePackage, Cards.bound.ifBlank{scope.contact}, service.normalizeChatText(body))
+                    if (body.isBlank() || body.trim() in setOf("+","＋","按住说话","发送") || service.isAssistantOverlayText(body) || service.looksSensitive(body)) ""
+                    else when (prefs.getString(key,"")) {
+                        "OTHER" -> "对方：$body"
+                        "ME" -> "我：$body"
+                        "UNKNOWN" -> "未知：$body"
+                        else -> row
+                    }
+                }
+                if (text.isBlank() && previous.isNotBlank() && service.emptyOcrScope !== scope) {
+                    service.emptyOcrScope = scope
+                    service.mainHandler.postDelayed({
+                        if (service.emptyOcrScope === scope && service.ocrScope === scope && !service.destroyed)
+                            invalidateOcr()
+                    }, 2000L)
+                    return@post
+                }
+                service.emptyOcrScope = null
+                val effective = if (scope.base.isBlank()) {
+                    if (text.isBlank()) "" else "[聊天应用包名] ${scope.sourcePackage}\n[当前聊天对象] ${scope.contact}\n$text"
+                } else TranscriptMerger.mergeVisible(scope.base, text, scope.lastBubbleBottom, tops, scope.composerTop)
+                val usableCount = text.lineSequence().count { it.isNotBlank() }
+                prefs.edit().putString("latest_ocr_text", text)
+                    .putString("ocr_state", "截图候选 $usableCount 条 · " + when {
+                        text.isBlank() -> "没有可用消息"
+                        scope.base.isBlank() -> "仅截图提供文字"
+                        effective == scope.base -> "未发现可确认的补充消息"
+                        else -> "已合并两路文字"
+                    }).putInt("ocr_message_candidates", usableCount).apply()
+                if (effective == prefs.getString("latest_text", "")) return@post
+                prefs.edit().putString("latest_text", effective).putString("latest_analysis", "")
+                    .putString("idle_openers", "").putString("suggestion_mode", "reply").apply()
+                service.mainHandler.removeCallbacks(service.idleCheck)
+                service.idleGeneration++
+                service.idleJob?.cancel()
+                if (effective.isBlank()) {
+                    service.analysisGeneration++
+                    service.analysisJob?.cancel()
+                    return@post
+                }
+                val last = effective.trimEnd().substringAfterLast('\n')
+                service.lastIncomingMessage = if (last.startsWith("对方：")) last.drop(3).trim() else ""
+                prefs.edit().putString("last_incoming_message",service.lastIncomingMessage)
+                    .putString("idle_shown_for","").putLong("last_incoming_at",System.currentTimeMillis()).apply()
+                if (service.lastIncomingMessage.isNotBlank() && service.lastDraft.isBlank())
+                    service.mainHandler.postDelayed(service.idleCheck,10_000L)
+                service.scheduleAnalysis(effective, prefs)
+            }
+        }
+
         fun fillFocusedInput(context: android.content.Context, text: String): Boolean =
-            activeInstance?.let { runCatching { it.fillInput(text) }.getOrDefault(false) } ?: false
+            if (ScreenCaptureGate.allowsAnalysis()) activeInstance?.let { runCatching { it.fillInput(text) }.getOrDefault(false) } ?: false else false
 
         /** Ask the single analysis owner to include the newest OCR supplement. */
         /** Re-read the active accessibility tree after a sender override changes. */
@@ -644,7 +1165,7 @@ class ScreenReaderService : AccessibilityService() {
             val service = activeInstance ?: return
             service.mainHandler.post {
                 if (service.destroyed) return@post
-                val prefs = service.getSharedPreferences("local_screen_context", MODE_PRIVATE)
+                val prefs = service.livePrefs()
                 val snapshot = prefs.getString("latest_text", "").orEmpty()
                 if (snapshot.isNotBlank()) service.scheduleAnalysis(snapshot, prefs)
             }

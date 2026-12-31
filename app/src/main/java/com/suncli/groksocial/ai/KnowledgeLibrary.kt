@@ -39,8 +39,9 @@ object KnowledgeLibrary {
     fun addText(context: Context, title: String, content: String, source: String = "用户整理"): Int {
         val clean = content.trim().take(MAX_ITEM_CHARS)
         require(clean.isNotBlank()) { "学习内容不能为空" }
-        val all = (items(context) + Item(title.trim().ifBlank { "未命名策略笔记" }, source, clean))
-            .takeLast(MAX_ITEMS)
+        val previous = items(context)
+        require(previous.size < MAX_ITEMS) { "学习资料达到40条，请整理后再添加；不会自动删除旧资料。" }
+        val all = previous + Item(title.trim().ifBlank { "未命名策略笔记" }, source, clean)
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             .putString(KEY_ITEMS, all.joinToString("\n") { "${encode(it.title)}.${encode(it.source)}.${encode(it.content)}" })
             .apply()
@@ -49,6 +50,22 @@ object KnowledgeLibrary {
 
     fun removeAll(context: Context) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove(KEY_ITEMS).apply()
+    }
+
+    fun relevant(context:Context,query:String,limit:Int):String {
+        if(limit<20)return ""
+        fun grams(text:String)=text.lowercase().filter{it.isLetterOrDigit()}.windowed(2).toSet()
+        val target=grams(query.takeLast(1200))
+        val ranked=items(context).map{ item ->
+            item to grams(item.title+" "+item.content.take(1500)).intersect(target).size
+        }.filter{it.second>0}.sortedByDescending{it.second}.take(3)
+        return buildString{
+            for((item,_) in ranked){
+                val remaining=limit-length
+                if(remaining<20)break
+                appendLine((item.title+"："+item.content.replace(Regex("[\\r\\n]+")," ")).take(remaining-1))
+            }
+        }.trim()
     }
 
     fun promptContext(context: Context): String {

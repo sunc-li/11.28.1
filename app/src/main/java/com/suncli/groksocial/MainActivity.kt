@@ -1,4 +1,5 @@
 package com.suncli.groksocial
+import com.suncli.groksocial.v2.*
 
 import android.Manifest
 import android.content.ComponentName
@@ -11,6 +12,7 @@ import android.os.Bundle
 import android.os.Build
 import android.provider.Settings
 import android.media.projection.MediaProjectionManager
+import android.media.projection.MediaProjectionConfig
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
@@ -53,13 +55,17 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import com.suncli.groksocial.accessibility.ScreenReaderService
+import com.suncli.groksocial.accessibility.ScreenCaptureGate
 import com.suncli.groksocial.capture.ScreenOcrService
 import com.suncli.groksocial.capture.LiveSpeechService
 import com.suncli.groksocial.ai.LocalAiEngine
 import com.suncli.groksocial.ai.LocalModelRuntime
+import com.suncli.groksocial.ai.BundledModelInstaller
 import com.suncli.groksocial.ai.KnowledgeLibrary
 import com.suncli.groksocial.ai.DeepSeekSettings
+import com.suncli.groksocial.ai.DeepSeekUsage
 import com.suncli.groksocial.ai.RelationshipProfile
+import com.suncli.groksocial.ai.RelationshipRoadmap
 import com.suncli.groksocial.overlay.OverlayService
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
@@ -102,10 +108,12 @@ private fun GrokSocialApp(requestScreenCapture: Boolean = false) {
     var overlayState by remember { mutableStateOf("尚未启动") }
     var deepSeekKeyInput by remember { mutableStateOf("") }
     var hasDeepSeekKey by remember { mutableStateOf(DeepSeekSettings.hasKey(context)) }
-    var cloudEnabled by remember { mutableStateOf(context.getSharedPreferences("local_screen_context", 0).getBoolean("deepseek_enabled", false)) }
+    var usageSnapshot by remember { mutableStateOf(DeepSeekUsage.snapshot(context)) }
+    var cloudEnabled by remember { mutableStateOf(context.livePrefs().getBoolean("deepseek_enabled", false)) }
     var selectedSection by remember { mutableStateOf("home") }
     val runtimeSnapshot by LocalModelRuntime.state.collectAsState()
-    var modelImportStatus by remember { mutableStateOf("模型文件需由你自行下载并选择导入；不会自动下载或上传") }
+    var modelImportStatus by remember { mutableStateOf("正在检查内置离线模型；不联网、不需要 API Key") }
+    var modelSetupInProgress by remember { mutableStateOf(false) }
     var showDeleteModelConfirm by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val modelPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -160,8 +168,10 @@ private fun GrokSocialApp(requestScreenCapture: Boolean = false) {
                         }
                         Files.move(temporary.toPath(), destination.toPath(), StandardCopyOption.REPLACE_EXISTING)
                     }
+                    BundledModelInstaller.setDisabled(context, false)
                     LocalModelRuntime.load(context, destination, useGpu = false)
                     modelImportStatus = LocalModelRuntime.state.value.message
+                    ScreenReaderService.requestReanalysis()
                 } catch (error: Exception) {
                     withContext(Dispatchers.IO) {
                         File(context.filesDir, "models/user-model.litertlm.importing").delete()
@@ -175,6 +185,11 @@ private fun GrokSocialApp(requestScreenCapture: Boolean = false) {
     val projectionManager = remember {
         context.getSystemService(android.content.Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
     }
+    // Ask for explicit display consent because OCR follows physical display coordinates.
+    fun displayCaptureIntent(): Intent =
+        if (Build.VERSION.SDK_INT >= 34)
+            projectionManager.createScreenCaptureIntent(MediaProjectionConfig.createConfigForDefaultDisplay())
+        else projectionManager.createScreenCaptureIntent()
     val microphonePermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
@@ -191,18 +206,23 @@ private fun GrokSocialApp(requestScreenCapture: Boolean = false) {
     ) { result ->
         val launchedFromOverlay = requestScreenCapture
         if (result.resultCode == android.app.Activity.RESULT_OK && result.data != null) {
+            ScreenCaptureGate.enable()
             val captureIntent = Intent(context, ScreenOcrService::class.java).apply {
                 putExtra(ScreenOcrService.EXTRA_RESULT_CODE, result.resultCode)
                 putExtra(ScreenOcrService.EXTRA_RESULT_DATA, result.data)
             }
+            context.livePrefs().edit()
+                .putBoolean("manual_screen_recognition", true)
+                .putBoolean("ocr_reauthorization_needed", false)
+                .putString("ocr_state", "正在启动已授权的截图识别").apply()
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) context.startForegroundService(captureIntent)
             else context.startService(captureIntent)
-            context.getSharedPreferences("local_screen_context", 0).edit()
-                .putBoolean("manual_screen_recognition", true).apply()
             status = "屏幕 OCR 已获系统授权，正在持续识别；悬浮窗保持运行"
         } else {
-            context.getSharedPreferences("local_screen_context", 0).edit()
-                .putBoolean("manual_screen_recognition", false).apply()
+            context.livePrefs().edit()
+                .putBoolean("manual_screen_recognition", false)
+                .putBoolean("ocr_reauthorization_needed", false)
+                .putString("ocr_state", "你取消了截图授权，OCR 未启动").apply()
             status = "你取消了屏幕捕获授权，OCR 未启动"
         }
         (context as? MainActivity)?.clearCaptureRequest()
@@ -210,11 +230,12 @@ private fun GrokSocialApp(requestScreenCapture: Boolean = false) {
     }
 
     LaunchedEffect(requestScreenCapture) {
-        if (requestScreenCapture) screenCaptureLauncher.launch(projectionManager.createScreenCaptureIntent())
+        if (requestScreenCapture) screenCaptureLauncher.launch(displayCaptureIntent())
     }
 
     fun refreshLocalData() {
-        val prefs = context.getSharedPreferences("local_screen_context", 0)
+        usageSnapshot = DeepSeekUsage.snapshot(context)
+        val prefs = context.livePrefs()
         analysis = prefs.getString("latest_analysis", "").orEmpty()
         screenText = prefs.getString("latest_text", "").orEmpty()
         ocrText = prefs.getString("latest_ocr_text", "").orEmpty()
@@ -224,13 +245,30 @@ private fun GrokSocialApp(requestScreenCapture: Boolean = false) {
         overlayState = prefs.getString("overlay_state", "悬浮窗尚未启动").orEmpty()
     }
 
-    LaunchedEffect(Unit) {
-        val savedModel = File(context.filesDir, "models/user-model.litertlm")
-        if (savedModel.isFile && savedModel.length() > 0L) {
-            modelImportStatus = "检测到上次导入的本地模型，正在重新加载…"
-            LocalModelRuntime.load(context, savedModel, useGpu = false)
-            modelImportStatus = LocalModelRuntime.state.value.message
+    suspend fun loadPreferredModel() {
+        if (modelSetupInProgress) return
+        modelSetupInProgress = true
+        try {
+            val savedModel = File(context.filesDir, "models/user-model.litertlm")
+            modelImportStatus = "正在本机准备离线大模型，不会下载或上传聊天内容…"
+            val model = if (!BundledModelInstaller.isDisabled(context) && savedModel.isFile && savedModel.length() > 0L) savedModel
+                else BundledModelInstaller.prepare(context)
+            if (model != null) {
+                LocalModelRuntime.load(context, model, useGpu = false)
+                modelImportStatus = LocalModelRuntime.state.value.message
+                ScreenReaderService.requestReanalysis()
+            } else modelImportStatus = "离线规则分析可用；内置模型未安装或已停用，可手动重新启用或导入模型。"
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            modelImportStatus = "本机模型未能初始化：${error.message ?: "未知错误"}；规则分析仍可用。"
+        } finally {
+            modelSetupInProgress = false
         }
+    }
+
+    LaunchedEffect(Unit) {
+        if (!requestScreenCapture && !BundledModelInstaller.isDisabled(context)) loadPreferredModel()
     }
 
     LaunchedEffect(Unit) {
@@ -244,17 +282,20 @@ private fun GrokSocialApp(requestScreenCapture: Boolean = false) {
         AlertDialog(
             onDismissRequest = { showDeleteModelConfirm = false },
             title = { Text("删除本地模型文件？") },
-            text = { Text("这会卸载当前模型并删除应用私有目录中的模型文件。删除后仍可使用本机规则分析；如需大模型功能，需要重新导入模型。") },
+            text = { Text("将卸载模型，删除已复制的私有模型文件，并停止自动装载；APK 内的内置模型可再次手动启用。离线规则分析始终保留。") },
             confirmButton = {
                 TextButton(onClick = {
                     showDeleteModelConfirm = false
                     scope.launch {
                         runCatching {
+                            BundledModelInstaller.setDisabled(context, true)
                             LocalModelRuntime.unload()
                             withContext(Dispatchers.IO) {
                                 val file = File(context.filesDir, "models/user-model.litertlm")
                                 if (file.exists()) require(file.delete()) { "无法删除模型文件" }
                                 File(context.filesDir, "models/user-model.litertlm.importing").delete()
+                                val bundled = BundledModelInstaller.defaultFile(context)
+                                if (bundled.exists()) require(bundled.delete()) { "无法删除内置模型的私有副本" }
                             }
                         }.onSuccess {
                             modelImportStatus = "本地模型文件已删除；离线规则分析仍可使用"
@@ -276,7 +317,8 @@ private fun GrokSocialApp(requestScreenCapture: Boolean = false) {
                 modifier = Modifier.fillMaxSize().padding(padding).padding(18.dp).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Text("Grok Social", style = MaterialTheme.typography.headlineMedium)
+                Text("恋语军师 · Grok Social", style = MaterialTheme.typography.headlineMedium)
+                ThinkingCloud(thinking = runtimeSnapshot.status == LocalModelRuntime.Status.GENERATING || runtimeSnapshot.status == LocalModelRuntime.Status.LOADING, label = runtimeSnapshot.message)
                 Text("悬浮式实时聊天分析助手", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
                     listOf("home" to "首页", "floating" to "悬浮", "cloud" to "DeepSeek").forEach { item ->
@@ -293,19 +335,26 @@ private fun GrokSocialApp(requestScreenCapture: Boolean = false) {
                     "home" -> {
                         Card(Modifier.fillMaxWidth()) {
                             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                Text("功能中心", style = MaterialTheme.typography.titleLarge)
+                                Text("今天想怎么聊？", style = MaterialTheme.typography.titleLarge)
+                                Button(onClick = { context.startActivity(Intent(context, StudioActivity::class.java)) }, modifier = Modifier.fillMaxWidth()) { Text("恋语工作台 · 对象 / 尺度 / 粘贴练习 / 诊断") }
+                                OutlinedButton(onClick = { context.startActivity(Intent(context, ChatImageActivity::class.java)) },modifier=Modifier.fillMaxWidth()){Text("从相册识别聊天截图")}
                                 Text("读取到聊天文字后会自动进行本机分析；只有你主动开启 DeepSeek 云端分析，且聊天输入框聚焦、系统键盘显示时，才会发送上下文。浏览屏幕、切换页面和闲置等待不会触发云端请求。")
                                 Text(status, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 Button(onClick = { selectedSection = "floating" }, modifier = Modifier.fillMaxWidth()) { Text("悬浮助手与权限设置") }
                                 Button(onClick = { selectedSection = "cloud" }, modifier = Modifier.fillMaxWidth()) { Text("DeepSeek 模型与费用控制") }
-                                Button(onClick = { selectedSection = "profile" }, modifier = Modifier.fillMaxWidth()) { Text("人设、联系人档案与军师对话") }
+                                Button(onClick = { context.startActivity(Intent(context, PersonalAgentActivity::class.java)) }, modifier = Modifier.fillMaxWidth()) { Text("我的智能体 · 长期记忆") }
+                                 OutlinedButton(onClick = { context.startActivity(Intent(context, ChatHistoryActivity::class.java)) }, modifier = Modifier.fillMaxWidth()) { Text("聊天历史与互动复盘") }
+                                 OutlinedButton(onClick = { context.startActivity(Intent(context, MediaInsightActivity::class.java)) }, modifier = Modifier.fillMaxWidth()) { Text("图片、表情包和语音文件分析") }
+                                 OutlinedButton(onClick = { context.startActivity(Intent(context, DataBackupActivity::class.java)) }, modifier = Modifier.fillMaxWidth()) { Text("完整资料备份与恢复") }
+                                 OutlinedButton(onClick = { context.startActivity(Intent(context, PersonalAgentActivity::class.java).putExtra("practice", true)) }, modifier = Modifier.fillMaxWidth()) { Text("情感沟通陪练") }
+                                 Button(onClick = { selectedSection = "profile" }, modifier = Modifier.fillMaxWidth()) { Text("人设、联系人档案与军师对话") }
                                 Button(onClick = { selectedSection = "status" }, modifier = Modifier.fillMaxWidth()) { Text("识别状态与本机内容") }
                             }
                         }
                         Card(Modifier.fillMaxWidth()) {
                             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Text("本机离线军师", style = MaterialTheme.typography.titleMedium)
-                                Text("本机规则分析始终可用，不需要 API Key，也不会产生云端费用。导入本地模型后，聊天分析会优先调用设备上的 LiteRT-LM；模型文件不会进入 APK，也不会上传云端。")
+                                Text("完整版内置 Qwen3 0.6B 四位量化模型，首次启动自动在本机准备并优先推理，无需联网下载或 API Key。若初始化失败，明确降级为规则分析；也可导入更强的兼容 .litertlm 模型。")
                                 Text("大模型文件需要额外占用设备存储空间；导入时会复制到应用私有目录。建议预留足够空间。")
                                 Text("模型状态：${runtimeSnapshot.message}")
                                 Text("运行后端：${runtimeSnapshot.backend}")
@@ -321,12 +370,22 @@ private fun GrokSocialApp(requestScreenCapture: Boolean = false) {
                                 Text(modelImportStatus, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 Button(
                                     onClick = { modelPicker.launch(arrayOf("*/*")) },
+                                    enabled = !modelSetupInProgress && runtimeSnapshot.status != LocalModelRuntime.Status.LOADING,
                                     modifier = Modifier.fillMaxWidth()
-                                ) { Text("选择并导入 .litertlm 模型") }
+                                ) { Text("选择并导入更强的 .litertlm 模型") }
+                                OutlinedButton(
+                                    onClick = {
+                                        BundledModelInstaller.setDisabled(context, false)
+                                        scope.launch { loadPreferredModel() }
+                                    },
+                                    enabled = !modelSetupInProgress && runtimeSnapshot.status != LocalModelRuntime.Status.LOADING,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) { Text("加载本机离线大模型") }
                                 OutlinedButton(
                                     onClick = {
                                         scope.launch {
                                             modelImportStatus = "正在卸载本地模型…"
+                                            BundledModelInstaller.setDisabled(context, true)
                                             runCatching { LocalModelRuntime.unload() }
                                                 .onSuccess { modelImportStatus = LocalModelRuntime.state.value.message }
                                                 .onFailure { modelImportStatus = "卸载失败：${it.message}" }
@@ -338,7 +397,8 @@ private fun GrokSocialApp(requestScreenCapture: Boolean = false) {
                                 ) { Text("卸载本地大模型（保留文件）") }
                                 OutlinedButton(
                                     onClick = { showDeleteModelConfirm = true },
-                                    enabled = File(context.filesDir, "models/user-model.litertlm").exists(),
+                                    enabled = !modelSetupInProgress && (File(context.filesDir, "models/user-model.litertlm").exists() ||
+                                        BundledModelInstaller.defaultFile(context).exists()),
                                     modifier = Modifier.fillMaxWidth()
                                 ) { Text("删除本地模型文件") }
                             }
@@ -349,6 +409,7 @@ private fun GrokSocialApp(requestScreenCapture: Boolean = false) {
                     }
                     "profile" -> {
                         RelationshipProfileCard()
+                        OutlinedButton(onClick = { context.startActivity(Intent(context, PersonalAgentActivity::class.java)) }, modifier = Modifier.fillMaxWidth()) { Text("打开我的智能体 · 个人长期记忆") }
                         Card(Modifier.fillMaxWidth()) {
                             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Text("主动和军师对话", style = MaterialTheme.typography.titleLarge)
@@ -362,6 +423,8 @@ private fun GrokSocialApp(requestScreenCapture: Boolean = false) {
                         Card(Modifier.fillMaxWidth()) {
                             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Text("DeepSeek 云端模型", style = MaterialTheme.typography.titleLarge)
+                                Text("本机记录：已发起 ${usageSnapshot.attempts} 次 · 成功 ${usageSnapshot.successful} 次；API返回输入 ${usageSnapshot.inputTokens} / 输出 ${usageSnapshot.outputTokens} tokens · ${usageSnapshot.missingUsage} 次未返回用量。具体费用以DeepSeek账单为准。")
+                                Text("选图后可单独确认云端视觉增强；默认不发送图片，不自动重试或上传历史记忆。")
                                 Text("云端开关开启后，也只有输入框聚焦且键盘显示时才允许发送聊天上下文。屏幕轮询、OCR轮询、闲置等待和切换页面不会触发云端请求。相同上下文会去重，并有至少 8 秒请求间隔。")
                                 OutlinedTextField(
                                     value = deepSeekKeyInput, onValueChange = { deepSeekKeyInput = it },
@@ -383,14 +446,14 @@ private fun GrokSocialApp(requestScreenCapture: Boolean = false) {
                                         if (enabled && !hasDeepSeekKey) status = "请先保存 DeepSeek API Key"
                                         else {
                                             cloudEnabled = enabled
-                                            context.getSharedPreferences("local_screen_context", 0).edit()
+                                            context.livePrefs().edit()
                                                 .putBoolean("deepseek_enabled", enabled).apply()
                                             status = if (enabled) "云端分析已开启，但仅在聊天输入框和键盘同时显示时调用" else "已关闭云端分析，恢复本机处理"
                                         }
                                     })
                                 }
                                 OutlinedButton(onClick = {
-                                    context.getSharedPreferences("local_screen_context", 0).edit()
+                                    context.livePrefs().edit()
                                         .putBoolean("deepseek_enabled", false)
                                         .putBoolean("compose_active", false).apply()
                                     DeepSeekSettings.clear(context)
@@ -407,7 +470,7 @@ private fun GrokSocialApp(requestScreenCapture: Boolean = false) {
                                 Text("无障碍读取在本机进行；它不会因为每两秒检查一次窗口就调用 DeepSeek。")
                                 Button(onClick = {
                                     context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                                }, modifier = Modifier.fillMaxWidth()) { Text("1. 开启 Grok Social 聊天文字读取") }
+                                }, modifier = Modifier.fillMaxWidth()) { Text("1. 开启 恋语军师 聊天文字读取") }
                                 OutlinedButton(onClick = {
                                     context.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                                 }, modifier = Modifier.fillMaxWidth()) { Text("2. 允许显示在其他应用上层") }
@@ -416,7 +479,7 @@ private fun GrokSocialApp(requestScreenCapture: Boolean = false) {
                                         !modelReady -> status = "本机规则分析尚未就绪"
                                         !Settings.canDrawOverlays(context) -> status = "请先允许显示在其他应用上层"
                                         !isScreenReaderEnabled(context) -> {
-                                            status = "请先启用 Grok Social 聊天文字读取"
+                                            status = "请先启用 恋语军师 聊天文字读取"
                                             context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                                         }
                                         else -> {
@@ -439,9 +502,13 @@ private fun GrokSocialApp(requestScreenCapture: Boolean = false) {
                                     context.stopService(Intent(context, LiveSpeechService::class.java))
                                     status = "实时语音识别已停止"
                                 }, modifier = Modifier.fillMaxWidth()) { Text("停止麦克风监听") }
-                                OutlinedButton(onClick = { screenCaptureLauncher.launch(projectionManager.createScreenCaptureIntent()) },
-                                    modifier = Modifier.fillMaxWidth()) { Text("授权屏幕 OCR（可选）") }
+                                OutlinedButton(onClick = { screenCaptureLauncher.launch(displayCaptureIntent()) },
+                                    modifier = Modifier.fillMaxWidth()) { Text("授权整屏 OCR（可选，仅支持前台聊天）") }
                                 OutlinedButton(onClick = {
+                                    context.livePrefs().edit()
+                                        .putBoolean("manual_screen_recognition", false)
+                                        .putBoolean("ocr_reauthorization_needed", false)
+                                        .putString("ocr_state", "你已手动关闭屏幕识别；无障碍识别独立运行").apply()
                                     context.stopService(Intent(context, ScreenOcrService::class.java))
                                     status = "屏幕 OCR 已停止"
                                 }, modifier = Modifier.fillMaxWidth()) { Text("停止屏幕 OCR") }
@@ -454,7 +521,7 @@ private fun GrokSocialApp(requestScreenCapture: Boolean = false) {
                             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Text("权限说明", style = MaterialTheme.typography.titleMedium)
                                 Text("无障碍：读取聊天应用向 Android 开放的文字。")
-                                Text("悬浮窗：在其他应用上方显示分析面板。")
+                                Text("悬浮窗：右侧小云朵入口，点开展开，再手动开启聊天识别。")
                                 Text("OCR：可选的屏幕识别；仅本地识别文字，不会单独触发云端分析。")
                             }
                         }
@@ -470,7 +537,7 @@ private fun GrokSocialApp(requestScreenCapture: Boolean = false) {
                                 Text("屏幕 OCR：$ocrState")
                                 Text("实时语音：$speechState")
                                 Text("悬浮窗：$overlayState")
-                                Text("当前输入框：${if (context.getSharedPreferences("local_screen_context", 0).getBoolean("compose_active", false)) "已聚焦且键盘显示" else "未打开，不会调用云端"}")
+                                Text("当前输入框：${if (context.livePrefs().getBoolean("compose_active", false)) "已聚焦且键盘显示" else "未打开，不会调用云端"}")
                                 Text("最近分析：")
                                 Text(analysis.ifBlank { "尚未收到分析结果。" })
                             }
@@ -481,7 +548,7 @@ private fun GrokSocialApp(requestScreenCapture: Boolean = false) {
                                 Text(screenText.ifBlank { "尚未识别到文字。" })
                                 Text("最近 OCR：$ocrText", color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 OutlinedButton(onClick = {
-                                    context.getSharedPreferences("local_screen_context", 0).edit().clear().apply()
+                                    context.livePrefs().edit().clear().apply()
                                     analysis = ""; screenText = ""; ocrText = ""
                                 }) { Text("清除本机屏幕内容") }
                             }
@@ -541,12 +608,23 @@ private fun RelationshipProfileCard() {
                 }, modifier = Modifier.fillMaxWidth()) { Text("载入：" + name) }
             }
             OutlinedTextField(profile.relationType, { profile = profile.copy(relationType = it) }, label = { Text("关系类型（朋友、暧昧、伴侣、同事等）") }, modifier = Modifier.fillMaxWidth())
-            Text("关系阶段：" + profile.relationStage)
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                listOf("初识", "熟悉中", "稳定互动", "暧昧观察", "亲密关系", "需要冷静").forEach { stage ->
-                    OutlinedButton(onClick = { profile = profile.copy(relationStage = stage) }) { Text(stage) }
+            val roadmap = RelationshipRoadmap.step(RelationshipRoadmap.phase(profile.relationStage))
+            Text("关系阶段（本人确认）：" + roadmap.label, style = MaterialTheme.typography.titleMedium)
+            Text("只有双方真实回应才能进入下一阶段；不会用消息数量或分数推断对方的感情。")
+            RelationshipRoadmap.labels.chunked(3).forEach { stages ->
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    stages.forEach { stage ->
+                        androidx.compose.material3.FilterChip(selected = roadmap.label == stage,
+                            onClick = { profile = profile.copy(relationStage = stage) },
+                            label = { Text(stage) })
+                    }
                 }
             }
+            Text("这阶段的目标：${roadmap.goal}")
+            roadmap.discuss.forEach { task -> Text("· $task") }
+            Text("表达参考（不是必须照念）：${roadmap.sample}")
+            Text("进入下一阶段的依据：${roadmap.advanceWhen}")
+            RelationshipTreePanel(contact = profile.contactName, confirmedStage = profile.relationStage)
             OutlinedTextField(profile.contactNotes, { profile = profile.copy(contactNotes = it) }, label = { Text("对方资料与互动记录（尽量记录事实和时间）") }, modifier = Modifier.fillMaxWidth())
             Text("亲近度主观参考：" + profile.warmthScore + "/100")
             Slider(value = profile.warmthScore.toFloat(), onValueChange = { profile = profile.copy(warmthScore = it.toInt()) }, valueRange = 0f..100f)

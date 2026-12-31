@@ -19,6 +19,8 @@ This document is the acceptance baseline for future releases. A bug fix must not
 - The floating coach window must be secure/excluded from MediaProjection frames; OCR must never treat coach title, buttons, or suggestions as chat or contact names.
 - OCR is an input supplement only. A single analysis owner must publish suggestions; OCR must not run a competing cloud inference that overwrites the current result.
 - Attribute sender using bubble/container evidence where available; preserve UNKNOWN when evidence is insufficient.
+- Gate accessibility and OCR candidates through structural chat-region rules; editable composer nodes, tool buttons, timestamps, and bottom toolbar controls must never become messages.
+- Keep capture diagnostics for accepted accessibility/OCR candidate counts and provenance; do not claim WeChat support is verified until tested against the actual target device and app version.
 - Counts must reflect unique visible messages, not raw accessibility nodes.
 - Latest chronological message controls analysis. Never silently substitute an older incoming message when the latest message is UNKNOWN.
 - Keep each contact and source app conversation isolated.
