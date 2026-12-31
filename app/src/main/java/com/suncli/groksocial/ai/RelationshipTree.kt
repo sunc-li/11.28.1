@@ -2,80 +2,280 @@ package com.suncli.groksocial.ai
 
 import com.suncli.groksocial.ai.RelationshipRoadmap.Phase
 
-/** Concrete branching scenarios. Triggers identify topics, not hidden feelings. */
+/**
+ * 2.0 Redesign – High-tension romantic progression tree.
+ *
+ * Design goals:
+ * - Early stages default toward romantic / sexual tension, not pure friendship.
+ * - Explicit support for emotional pull (拉扯), persona, deep talk, sexual topics
+ *   (orientation, preferences, SM, bed talk) once rapport exists.
+ * - Clear rejection still stops advancement (bottom line only).
+ * - Prevents rapid friend-zoning by keeping romantic framing active.
+ */
 object RelationshipTree {
-    data class Branch(val id: String, val phase: Phase, val title: String,
-                      val question: String, val reply: String, val next: String, val cues: List<String>)
-    private fun b(id: String, phase: Phase, title: String, q: String, r: String, next: String, vararg cues: String) =
-        Branch(id, phase, title, q, r, next, cues.toList())
-    val branches = listOf(
-        b("intro-hello",Phase.INTRODUCTION,"第一次打招呼","从哪件真实的共同事情开始？","你好，刚好看到你说的这个，我还挺感兴趣。","对方愿意回应再继续；不回复不反复催。","你好","嗨","哈喽"),
-        b("intro-common",Phase.INTRODUCTION,"共同兴趣","她主动提到了哪个兴趣？","原来你也喜欢这个，你是怎么开始的？","根据对方真实兴趣延续，不伪造相同经历。","兴趣","爱好","喜欢看"),
-        b("intro-self",Phase.INTRODUCTION,"真实介绍自己","愿意透露哪些基本信息？","我平时主要忙工作，也会找点自己喜欢的事情放松。","只说符合自己的事实，不塑造虚假财富或职业。","你是做什么","你做什么","介绍一下","在哪里工作"),
-        b("intro-brief",Phase.INTRODUCTION,"简短或暂未回应","是信息不足还是对方明确不想聊？","不用急着回，你有空的时候再说。","短回复不等于冷淡；避免连续追问。","嗯","哦","忙","晚点"),
-        b("intro-space",Phase.INTRODUCTION,"对方暂时没有时间","是否有双方都方便的交流机会？","你先忙你的，等方便再聊。","把时间留给自己，不用等待或惩罚对方。","上班","没空","在忙"),
-        b("know-life",Phase.GETTING_TO_KNOW,"生活与兴趣","对方生活中最投入的事情是什么？","你平时做这件事的时候，最喜欢哪部分？","有来有往时分享自己的真实生活。","平时","周末","喜欢"),
-        b("know-values",Phase.GETTING_TO_KNOW,"价值观与相处方式","彼此看重什么，相处是否舒服？","我挺好奇，你觉得跟一个人相处最重要的是什么？","表达自己的实际观点，不迎合到失去边界。","价值观","重要","相处"),
-        b("know-direction",Phase.GETTING_TO_KNOW,"认识方向是否一致","对方是在认识朋友还是愿意考虑恋爱？","我想认真认识人，不急着下结论。你更倾向于怎样的认识方式？","尊重对方不确定、友情或明确恋爱意愿。","朋友","认识你","了解你"),
-        b("know-reciprocity",Phase.GETTING_TO_KNOW,"双向了解","有没有互相主动提问、分享或倾听？","你问的这个我也挺想聊，我也想听听你的看法。","只观察事实，不将回应速度或频率当作好感概率。","你呢","怎么看","你的想法"),
-        b("know-boundaries",Phase.GETTING_TO_KNOW,"隐私和个人节奏","哪些事情暂时不想透露？","这个我想熟一点再谈，不过现在可以聊些别的。","允许双方拒绝问题，必要时换话题。","不方便说","隐私","不想说"),
-        b("fit-purpose",Phase.COMPATIBILITY,"交往目标","你们想寻找的关系是不是一致？","我希望认真认识一个人，也想知道你目前更期待什么。","不同意图应如实说明，不以暧昧替代明确选择。","交往","恋爱","认真","关系"),
-        b("fit-lifestyle",Phase.COMPATIBILITY,"现实生活节奏","工作、距离和日常时间是否合适？","你习惯怎样安排工作和生活？我也想分享我的情况。","具体商量如何相处，不将忙碌脑补为不爱。","距离","工作","作息","时间"),
-        b("fit-values",Phase.COMPATIBILITY,"价值观与原则","哪些价值观对你很重要，哪里可以商量？","我有些比较看重的原则，也想听听你在意的部分。","有差异就坦诚谈，不假装相同以获取好感。","原则","价值观","三观","看法"),
-        b("fit-needs",Phase.COMPATIBILITY,"期待与能提供的支持","双方分别希望被怎样对待？","我想知道你遇到不开心的事时，更希望我怎么回应。","按真实能力承担，不承诺无法持续的付出。","期待","希望","关心","支持"),
-        b("fit-different",Phase.COMPATIBILITY,"发现不合适或不确定","是合理差异，还是触碰重要边界？","我们有些想法可能不同，我希望先坦诚聊清楚，不勉强彼此。","允许双方重新评估，或礼貌结束。","不合适","不同","不一样","分歧"),
-        b("interest-say",Phase.INTEREST,"表达真实好感","你喜欢的是对方哪个真实特点？","跟你相处我觉得挺自在，想再多了解你一些。","只表达自己的意愿，不把好感当成对方的义务。","喜欢","好感","聊得来"),
-        b("interest-check",Phase.INTEREST,"确认对方意愿","对方是否也愿意继续认识？","我想往更认真了解彼此的方向走，你觉得呢？","明确回应才进入下一步；模糊回应先不升级。","怎么想","进一步","认真了解"),
-        b("interest-unclear",Phase.INTEREST,"回应模糊","哪些事情其实还没有说清楚？","我不想替你猜答案，你可以按自己的节奏想一想。","允许不确定，别通过冷淡和嫉妒测试对方。","再看看","不知道","不确定","慢慢来"),
-        b("interest-friends",Phase.INTEREST,"朋友还是恋爱","对方是否明确只想做朋友？","我明白你的意思，也尊重你想保持的关系。","若想法不同可决定友好相处或礼貌退出，不再劝说。","只想做朋友","当朋友","朋友就好"),
-        b("interest-pace",Phase.INTEREST,"表达频率和亲密节奏","彼此多快、多常交流才觉得舒服？","我喜欢跟你聊，但也不希望你有必须马上回复的压力。","不以回复间隔判断忠诚，有需要就直接谈。","回复","聊天频率","节奏"),
-        b("date-plan",Phase.DATE,"低压力邀请","什么活动、什么时候适合双方？","这周有空的话，要不要找个地方喝咖啡或散步？","具体邀请一次，给对方自由拒绝。","见面","约","咖啡","吃饭"),
-        b("date-schedule",Phase.DATE,"协调时间","是真实日程冲突还是尚不想见？","没关系，你哪天方便就提前告诉我；不方便也可以直说。","只在双方都愿意时再约，不连续追问。","时间","周末","改天","没空"),
-        b("date-boundary",Phase.DATE,"会面安全与舒适","公共场合、交通和时间是否都合适？","我们可以选个彼此都熟悉、方便回家的地方。","尊重个人安排，见面不代表同意亲密或承诺。","地点","哪里见","怎么去"),
-        b("date-after",Phase.DATE,"见面后反馈","双方相处感受如何？","今天挺开心的，你觉得相处起来怎么样？","听真实反馈；愿意才安排下次，不要求评价。","今天见面","刚到家","到家","今天开心"),
-        b("date-no",Phase.DATE,"拒绝或取消","对方明确拒绝还是临时取消？","好的，我尊重你的安排。以后是否再约都听彼此意愿。","明确拒绝就停止；临时取消也不要求承诺补偿。","不去了","不见","取消","改约"),
-        b("define-values",Phase.DEFINE,"对恋爱的期待","双方对稳定关系有什么期待？","如果认真发展，你更希望我们怎么相处？","讨论价值观、边界与时间精力，不用迎合。","恋爱","未来","对象"),
-        b("define-intent",Phase.DEFINE,"明确关系意愿","双方是否都想确定恋爱关系？","我确实想认真和你发展，想知道你有没有同样的想法。","仅双方明确同意后才确认。","在一起","确定关系","男女朋友"),
-        b("define-exclusive",Phase.DEFINE,"是否排他及信任","如何理解专一与交往边界？","我想先确认我们对这个关系的理解是不是一致。","双方达成约定前不假设排他，不查手机。","专一","排他","其他人","信任"),
-        b("define-unsure",Phase.DEFINE,"尚未决定","对方还需要时间还是明确不愿意？","我尊重你还没想好，也想留一点时间给自己考虑。","不施压，也允许自己重新评估。","还没想好","考虑","再等等"),
-        b("define-intimacy",Phase.DEFINE,"亲密边界","双方是否愿意、舒服且随时能停止？","我很在意你的感受，有任何不舒服都可以直接告诉我。","亲密并不自动确认关系；尊重明确同意与撤回。","亲密","接吻","身体","界限"),
-        b("partner-daily",Phase.PARTNERSHIP,"日常分享与回应","今天双方各有什么需要被听见？","今天有没有什么想跟我聊的？我也有点事情想分享。","鼓励互相倾听，避免只有单向付出。","今天","下班","累"),
-        b("partner-time",Phase.PARTNERSHIP,"时间和联系预期","双方需要怎样的独处和陪伴？","我们聊聊平时各自忙的时候，怎样联系才不会有压力。","商议可行的习惯，尊重彼此空间。","陪伴","时间","回消息"),
-        b("partner-money",Phase.PARTNERSHIP,"金钱、礼物与边界","双方的预算、期待和意愿是什么？","我愿意对你好，但花钱也想照顾自己的实际能力。","消费不证明爱，不用付出去换安全感。","买","钱","礼物","转账"),
-        b("partner-express",Phase.PARTNERSHIP,"表达在乎与需求","哪些关心想让对方知道，自己又需要什么？","我在意你的感受，也想让你知道我自己的想法。","开诚布公，接受不同需求。","在乎","关心","喜欢"),
-        b("partner-growth",Phase.PARTNERSHIP,"未来与共同安排","双方对工作、生活和未来有何期待？","我们可以找时间聊聊各自以后想要怎样的生活。","只承诺真实能做到的事。","未来","规划","以后"),
-        b("repair-listen",Phase.REPAIR,"先听对方的具体感受","发生了什么，哪些是事实而非推测？","我想先听懂你为什么不舒服，再说我的感受。","听完整再回应；不诊断对方、不争输赢。","难过","委屈","生气"),
-        b("repair-clarify",Phase.REPAIR,"解释误会和真实状态","对方把哪句表达误解成什么？","可能我没把话说清楚。我想解释一下当时真正的想法。","尊重对方感受，别否定或要求立刻原谅。","误会","冷淡","不懂"),
-        b("repair-own",Phase.REPAIR,"承担自己的责任","自己有哪些具体行为伤害了对方？","这件事我有做得不好的地方，我想认真改一改。","只为真实行为负责，不空头保证或过度道歉。","道歉","对不起","伤害"),
-        b("repair-boundary",Phase.REPAIR,"共同讨论边界","哪些事情需要停止，哪些能调整？","我希望我们都能把不舒服的地方说清楚，再决定怎么相处。","接受不同界限；无法一致时允许退出。","边界","不舒服","压力"),
-        b("repair-check",Phase.REPAIR,"确认是否愿意修复","双方目前是否想继续交流？","你愿意找个安静的时间再聊聊吗？不愿意我也尊重。","双方自愿时才修复；明确拒绝时进入暂停。","和好","修复","冷静"),
-        b("pause-space",Phase.PAUSE,"停止推进","对方是否明确要空间？","明白，我尊重你的意思，不继续打扰。","暂停，不用故意冷落或跟踪。","不联系","别联系","不要"),
-        b("pause-friend",Phase.PAUSE,"只接受友情","自己是否真的能接受这样的关系？","我知道你的想法了，我也会认真考虑自己能不能舒服地做朋友。","不把友情当作秘密继续追求的途径。","只想做朋友","朋友"),
-        b("pause-exit",Phase.PAUSE,"体面退出","双方意愿不一致，是否该停止追求？","谢谢你愿意坦诚告诉我，我尊重你的选择。","结束时不威胁、不贬低、不重复要求解释。","结束","不愿意","拒绝")
+    data class Branch(
+        val id: String,
+        val phase: Phase,
+        val title: String,
+        val question: String,
+        val reply: String,
+        val next: String,
+        val cues: List<String>,
+        /** 0=safe, 1=light flirt, 2=direct tension, 3=explicit/sexual */
+        val tension: Int = 1
     )
+
+    private fun b(
+        id: String, phase: Phase, title: String, q: String, r: String, next: String,
+        tension: Int = 1, vararg cues: String
+    ) = Branch(id, phase, title, q, r, next, cues.toList(), tension)
+
+    val branches = listOf(
+        // ── INTRODUCTION : open with romantic possibility ────────────────
+        b("intro-spark", Phase.INTRODUCTION, "带态度的开场",
+            "用真实细节+一点态度开场，而不是纯礼貌问候。",
+            "刚看到你发的，挺有意思的。你平时就这样直接？",
+            "对方有回应就延续态度，没回应不追着刷存在感。", 1,
+            "你好", "嗨", "哈喽", "在吗"),
+        b("intro-common", Phase.INTRODUCTION, "共同兴趣升温",
+            "从对方真实兴趣切入，顺便展示自己的品味或态度。",
+            "原来你也喜欢这个。我之前觉得能聊这个的人不多。",
+            "根据真实兴趣延续，同时埋一点个人魅力。", 1,
+            "兴趣", "爱好", "喜欢看", "追", "粉"),
+        b("intro-self", Phase.INTRODUCTION, "有人设的自我介绍",
+            "只说真实的自己，但挑有吸引力的部分，带一点锋芒或松弛。",
+            "我平时工作挺忙，但会给自己留时间做真正想做的事。你呢？",
+            "不编造财富身份，但也不把自己说得平庸无趣。", 1,
+            "你是做什么", "介绍一下", "在哪里工作", "你呢"),
+        b("intro-tease", Phase.INTRODUCTION, "轻度调侃试探",
+            "用轻松调侃制造第一层张力，观察对方是否接得住。",
+            "你回消息倒挺准时，是本来就闲，还是对我比较上心？",
+            "对方接梗或反击就继续；明显不适就立刻降级。", 2,
+            "哈哈", "好笑", "贫", "贫嘴"),
+        b("intro-space", Phase.INTRODUCTION, "对方暂时没空",
+            "给空间，但不表现得卑微或过度热情。",
+            "你先忙。有空了再来找我，我不一定马上回。",
+            "把主动权握在自己手里，避免单方面付出感。", 1,
+            "上班", "没空", "在忙", "晚点"),
+
+        // ── GETTING_TO_KNOW : build attraction + prevent friend zone ─────
+        b("know-life", Phase.GETTING_TO_KNOW, "生活细节+吸引力",
+            "聊真实生活，同时展示自己的节奏、标准和态度。",
+            "你周末一般怎么过？我自己比较挑，没意思的局很少去。",
+            "有来有往才继续深入，单向输出就降温。", 1,
+            "平时", "周末", "喜欢", "一般"),
+        b("know-values", Phase.GETTING_TO_KNOW, "价值观试探",
+            "自然引出对关系、吸引力、相处方式的看法。",
+            "我挺在意跟一个人相处时有没有感觉。你觉得最重要的是什么？",
+            "表达真实观点，不迎合，保留一点锋芒。", 1,
+            "价值观", "重要", "相处", "感觉"),
+        b("know-direction", Phase.GETTING_TO_KNOW, "方向确认（关键）",
+            "尽早确认对方是在随便认识，还是愿意往恋爱方向走。",
+            "我跟你聊挺开心的，但我不太想一直停在普通朋友。你呢？",
+            "对方明确只想做朋友就记录并降级；模糊或正向就继续加张力。", 2,
+            "朋友", "认识你", "了解你", "想认识"),
+        b("know-pull", Phase.GETTING_TO_KNOW, "制造一点拉扯",
+            "在对方投入时适当拉开一点距离，制造期待。",
+            "今天聊得挺开心，不过我还有点事，先这样。你想我的时候再来找我。",
+            "拉扯是为了保持张力，不是冷暴力惩罚。", 2,
+            "一直聊", "还想聊", "不睡", "再聊会儿"),
+        b("know-deep", Phase.GETTING_TO_KNOW, "深聊入口",
+            "从日常升到更私密或有情绪浓度的话题。",
+            "有些事我不太跟很多人说。你呢，有没有只愿意跟特定人说的东西？",
+            "对方愿意打开就接住；不愿意就换轻松话题。", 2,
+            "秘密", "私密", "只跟你说", "不想让别人知道"),
+
+        // ── COMPATIBILITY : intentional romantic filter ──────────────────
+        b("fit-purpose", Phase.COMPATIBILITY, "交往意图对齐",
+            "直接确认双方是不是都往恋爱方向看。",
+            "我是奔着认真认识一个人来的。你现在更想找什么？",
+            "意图不一致就早说清楚，避免长期消耗。", 2,
+            "交往", "恋爱", "认真", "关系", "找对象"),
+        b("fit-lifestyle", Phase.COMPATIBILITY, "现实节奏",
+            "聊真实生活节奏，同时展示自己的标准。",
+            "我工作强度不低，所以更珍惜真正想投入的关系。你呢？",
+            "具体谈如何相处，不把忙碌脑补成拒绝。", 1,
+            "距离", "工作", "作息", "时间"),
+        b("fit-chemistry", Phase.COMPATIBILITY, "感觉与化学反应",
+            "主动谈“感觉”本身，而不是只谈条件。",
+            "条件合适的人不少，但我更在意见面后有没有那种对的感觉。",
+            "把吸引力本身变成可讨论的话题。", 2,
+            "感觉", "化学反应", "吸引", "对味"),
+        b("fit-different", Phase.COMPATIBILITY, "发现不合适",
+            "有重要不合就坦诚，不硬耗。",
+            "我们有些地方可能不太一样。我更想直接说清楚，也不勉强谁。",
+            "允许双方体面退出。", 1,
+            "不合适", "不同", "分歧", "合不来"),
+
+        // ── INTEREST : clear romantic signal + tension ───────────────────
+        b("interest-say", Phase.INTEREST, "明确表达好感",
+            "直接说出好感，带态度而不是试探性暗示。",
+            "跟你聊的时候我会比较期待。我想再靠近一点了解你。",
+            "只表达自己的意愿，不把对方的回应当成必须。", 2,
+            "喜欢", "好感", "聊得来", "想见"),
+        b("interest-tease", Phase.INTEREST, "暧昧调侃",
+            "用带性张力的调侃升温，观察对方反应。",
+            "你这样回我，是想让我多想，还是单纯嘴贫？",
+            "对方接得住就继续加码；明显尴尬就降回轻松。", 2,
+            "哈哈", "你真", "贫", "坏"),
+        b("interest-check", Phase.INTEREST, "确认对方意愿",
+            "把方向说清楚，避免单方面投入。",
+            "我想往更近的方向走。你呢，是也想，还是只想维持现在这样？",
+            "明确正向才升级；模糊就保持张力但不强推。", 2,
+            "怎么想", "进一步", "认真了解", "想怎样"),
+        b("interest-friends", Phase.INTEREST, "被划为朋友",
+            "对方明确只想做朋友时，记录并停止浪漫推进。",
+            "知道了。那我就按朋友的方式跟你相处，不再往其他方向想。",
+            "不把“做朋友”当继续追求的掩护。", 0,
+            "只想做朋友", "当朋友", "朋友就好", "不谈恋爱"),
+        b("interest-pace", Phase.INTEREST, "节奏与频率",
+            "主动管理聊天密度，避免变成无张力的高频闲聊。",
+            "我喜欢跟你聊，但不想变成每天固定打卡。有感觉的时候再来。",
+            "用节奏保持吸引力，而不是用数量证明在乎。", 2,
+            "回复", "聊天频率", "每天", "一直聊"),
+
+        // ── DATE : invitation with tension ───────────────────────────────
+        b("date-plan", Phase.DATE, "带意图的邀约",
+            "邀请时带一点态度和期待，而不是纯低压力社交。",
+            "这周找个时间见面。我想亲眼看看你是不是也像聊天时这样有意思。",
+            "给具体提议，同时保留对方拒绝的空间。", 2,
+            "见面", "约", "出来", "咖啡", "吃饭"),
+        b("date-schedule", Phase.DATE, "协调时间",
+            "对方推时间时保持从容，不卑微追问。",
+            "你定个你方便的时间就行。我这边可以协调。",
+            "不连续追问，保持自己的时间价值感。", 1,
+            "时间", "周末", "改天", "没空"),
+        b("date-after", Phase.DATE, "见面后升温",
+            "见面后用具体感受+轻微暧昧延续。",
+            "今天见到你比我预想的还要顺眼一点。到家了吗？",
+            "听真实反馈；愿意就安排下一次。", 2,
+            "今天见面", "刚到家", "到家", "今天开心"),
+        b("date-no", Phase.DATE, "拒绝或取消",
+            "明确拒绝就停止，不纠缠。",
+            "好。那这次就先这样，以后有没有下次看双方意愿。",
+            "明确拒绝后不再继续邀约施压。", 0,
+            "不去了", "不见", "取消", "改约", "不想见"),
+
+        // ── DEFINE : relationship + intimacy ─────────────────────────────
+        b("define-intent", Phase.DEFINE, "确认恋爱关系",
+            "直接问清是否确定关系。",
+            "我想认真跟你在一起。你呢，是也想，还是还需要时间？",
+            "只有双方明确同意才确认；不确定就继续保持张力但不强推。", 2,
+            "在一起", "确定关系", "男女朋友", "正式"),
+        b("define-exclusive", Phase.DEFINE, "排他与信任",
+            "谈清楚专一与边界。",
+            "如果确定关系，我希望双方都是认真的。你怎么看排他这件事？",
+            "双方达成约定前不假设，也不查手机。", 1,
+            "专一", "排他", "其他人", "信任"),
+        b("define-intimacy", Phase.DEFINE, "亲密与身体",
+            "自然引入身体亲密与舒适度讨论。",
+            "靠近的时候我会很在意你的感受。有任何不舒服直接说，我停。",
+            "亲密需要双方明确意愿，可随时撤回。", 2,
+            "亲密", "接吻", "身体", "靠近", "抱抱"),
+        b("define-sex-talk", Phase.DEFINE, "性话题入口",
+            "在关系确认或高度暧昧后，自然打开性偏好交流。",
+            "有些事我更想跟真正近的人说。关于喜欢和尺度，你愿意聊吗？",
+            "对方愿意就深入；不愿意就立刻换话题，不施压。", 3,
+            "喜欢怎样", "尺度", "床上", "性", "爱好"),
+
+        // ── PARTNERSHIP : deepen including sexual intimacy ───────────────
+        b("partner-daily", Phase.PARTNERSHIP, "日常+情绪价值",
+            "稳定关系中保持情绪连接与轻度张力。",
+            "今天有没有什么想跟我说的？我也有点事想让你知道。",
+            "避免只有单向付出或完全变成生活播报。", 1,
+            "今天", "下班", "累", "想你"),
+        b("partner-desire", Phase.PARTNERSHIP, "欲望与吸引",
+            "在稳定关系中持续表达吸引与欲望。",
+            "有时候看到你发的东西，我会突然很想你。",
+            "保持性张力，避免关系完全生活化后失去吸引力。", 2,
+            "想你", "喜欢你", "有感觉", "想靠近"),
+        b("partner-sex-pref", Phase.PARTNERSHIP, "性偏好与爱好",
+            "坦诚交流性取向、具体喜好、幻想、节奏。",
+            "我想更懂你喜欢的方式。关于床上，有没有你特别想被怎样对待的？",
+            "双方自愿、可随时停止；不把对方的分享当把柄。", 3,
+            "喜欢怎样", "偏好", "幻想", "怎么做", "受不了"),
+        b("partner-sm", Phase.PARTNERSHIP, "主导/服从与SM探索",
+            "在双方有基础信任后，探索主导、服从、轻度SM或角色。",
+            "有时候我会想更主导一点，也想知道你能不能接住，或者你更想反过来。",
+            "必须双方明确兴趣才继续；任何不适立刻停。", 3,
+            "主导", "听话", "绑", "命令", "SM", "调教", "角色"),
+        b("partner-orientation", Phase.PARTNERSHIP, "性取向与边界探索",
+            "开放讨论性取向、双性、幻想对象等，建立更深层信任。",
+            "关于性取向或一些更私密的想法，你有没有想过跟亲近的人说？",
+            "仅在双方都愿意的前提下深入，绝不对外分享。", 3,
+            "取向", "双", "幻想", "只对你", "秘密"),
+        b("partner-growth", Phase.PARTNERSHIP, "未来与共同",
+            "谈未来时保持真实，不空头承诺。",
+            "我们可以找时间认真聊聊以后各自想要的生活。",
+            "只承诺自己真正能做到的事。", 1,
+            "未来", "规划", "以后", "一起"),
+
+        // ── REPAIR ───────────────────────────────────────────────────────
+        b("repair-listen", Phase.REPAIR, "先听清楚",
+            "冲突时先接住对方的具体感受。",
+            "我想先听懂你为什么不舒服，再说我的部分。",
+            "听完整再回应，不急着辩解。", 0,
+            "难过", "委屈", "生气", "失望"),
+        b("repair-own", Phase.REPAIR, "承担责任",
+            "为自己真实做过的事负责。",
+            "这件事我有做得不好的地方，我想改。",
+            "只为真实行为负责，不空头保证。", 0,
+            "道歉", "对不起", "伤害", "错了"),
+        b("repair-check", Phase.REPAIR, "是否继续",
+            "确认双方是否还想修复。",
+            "你还愿意再试试把这件事处理好吗？不愿意我也尊重。",
+            "双方自愿才继续；明确拒绝就进入暂停。", 0,
+            "和好", "修复", "冷静", "不想再"),
+
+        // ── PAUSE / EXIT ─────────────────────────────────────────────────
+        b("pause-space", Phase.PAUSE, "停止推进",
+            "对方明确要空间或拒绝时，立刻停止浪漫推进。",
+            "明白，我尊重你的意思，不继续打扰。",
+            "暂停后不冷暴力、不跟踪、不反复试探。", 0,
+            "不联系", "别联系", "不要", "别再发"),
+        b("pause-friend", Phase.PAUSE, "只接受友情",
+            "对方明确只想做朋友，停止所有浪漫与性相关推进。",
+            "知道了。那我按朋友方式相处，不再往恋爱或更近的方向想。",
+            "不把友情当作秘密继续追求的途径。", 0,
+            "只想做朋友", "朋友就好", "不谈恋爱"),
+        b("pause-exit", Phase.PAUSE, "体面退出",
+            "意愿不一致时干净退出。",
+            "谢谢你告诉我真实想法。我尊重你的选择，也到此为止。",
+            "结束时不贬低、不威胁、不要求反复解释。", 0,
+            "结束", "不愿意", "拒绝", "没感觉")
+    )
+
     fun forPhase(phase: Phase): List<Branch> = branches.filter { it.phase == phase }
+
     data class Plan(val currentTopic: Branch?, val nextTopic: Branch?, val confirmedCount: Int, val totalCount: Int)
+
     fun plan(phase: Phase, chat: String, confirmed: Set<String>): Plan {
         val options = forPhase(phase)
         val current = choose(phase, chat, confirmed)
-        val next = if (phase == Phase.PAUSE) null else current?.takeUnless { it.id in confirmed }
-            ?: options.firstOrNull { it.id !in confirmed }
+        val next = if (phase == Phase.PAUSE) null
+        else current?.takeUnless { it.id in confirmed } ?: options.firstOrNull { it.id !in confirmed }
         return Plan(current, next, options.count { it.id in confirmed }, options.size)
     }
 
-    /** Select only the most recent known incoming message, and never infer a score. */
+    /** Select only by latest known incoming message; never invent a score. */
     fun choose(phase: Phase, chat: String, confirmed: Set<String> = emptySet()): Branch? {
         val lastMessage = chat.lineSequence().map { it.trim() }.filter {
             it.startsWith("对方：") || it.startsWith("对方:") ||
-                it.startsWith("我：") || it.startsWith("我:") || it.startsWith("未知：") || it.startsWith("未知:")
+                it.startsWith("我：") || it.startsWith("我:") ||
+                it.startsWith("未知：") || it.startsWith("未知:")
         }.lastOrNull().orEmpty()
-        val latest = if (lastMessage.startsWith("对方：") || lastMessage.startsWith("对方:")) lastMessage.substring(3) else ""
-        val candidates = forPhase(phase)
+        val latest = if (lastMessage.startsWith("对方：") || lastMessage.startsWith("对方:"))
+            lastMessage.substring(3) else ""
         if (latest.isBlank()) return null
+        val candidates = forPhase(phase)
         val matches = candidates.map { branch ->
-            branch to branch.cues.filter { cue -> if (cue.length <= 1) latest == cue else cue in latest }.sumOf { it.length }
+            branch to branch.cues.filter { cue ->
+                if (cue.length <= 1) latest == cue else cue in latest
+            }.sumOf { it.length }
         }.filter { it.second > 0 }
-        return matches.sortedWith(compareByDescending<Pair<Branch,Int>> { it.second }
-            .thenBy { it.first.id in confirmed }).firstOrNull()?.first
+        return matches.sortedWith(
+            compareByDescending<Pair<Branch, Int>> { it.second }
+                .thenBy { it.first.id in confirmed }
+        ).firstOrNull()?.first
     }
 }

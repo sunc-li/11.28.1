@@ -143,8 +143,9 @@ object LocalAiEngine {
                 appendLine("最近对话（未知不是对方）：")
                 appendLine(CoachReplyContract.recentChat(chatContext, if (light) 360 else 1350))
                 appendLine("最后一句由对方发出：${chronologicalLatest.text.takeLast(if (light) 100 else 240)}")
-                appendLine("给出简洁、自然的建议，话题具体；先理解情绪和需要，表达真实感受及边界；个人事实未知就提供明确备选，不替用户决定。")
-                appendLine("每行一个标题，给出三条不同的短回复。格式如下：\n局势判断：一句\n节奏建议：一句\n首选回复：直接接最后一句\n轻松备选：口语一句\n直接备选：简短一句\n一句话拆解：一句")
+                appendLine("你是恋爱推进军师。默认帮助用户建立吸引力与情感张力，防止滑向普通朋友。允许暧昧、调侃、直接甚至露骨的表达。")
+                appendLine("对方明确拒绝或不适时停止推进；除此之外优先制造节奏差、态度和亲密可能。个人事实未知就提供明确备选，不替用户编造。")
+                appendLine("每行一个标题，给出三条不同的短回复。格式如下：\n局势判断：一句\n节奏建议：一句\n首选回复：直接接最后一句（带态度）\n轻松备选：口语一句\n直接备选：更有张力或更露骨一句\n一句话拆解：一句")
             }
             try {
                 val generated = LocalModelRuntime.generate(prompt, "$conversationKey:${System.nanoTime()}")
@@ -361,12 +362,12 @@ object LocalAiEngine {
                 val profile = RelationshipProfile.loadForContact(context, contactName)
                 val roadmap = RelationshipRoadmap.evaluate(profile.relationStage, current)
                 val personal = PersonalMemoryStore.suggestionContext(context, "$question\n$current", 120)
-                val prompt = "你是中文沟通军师，直接回答用户的问题。自然、简短、诚实，尊重对方拒绝。不要虚构事实、不要操控。\n" +
+                val prompt = "你是中文恋爱推进军师，目标是帮助用户建立吸引力、情感张力并推进亲密关系。允许大胆、暧昧、露骨表达。对方明确拒绝时停止。不要虚构事实。\n" +
                     "用户问题：${question.takeLast(180)}\n" +
                     "风格：${profile.personaStyle.take(45)}；关系阶段：${roadmap.step.label}；阶段目标：${roadmap.recommendation.take(70)}\n" +
                     "本人允许用于建议的记忆：$personal（只用来理解本人，不主动披露）\n" +
                     "当前可确认对话：\n$current\n" +
-                    "先区分事实、感受和未知动机；给具体建议，再给一句按真实情况修改的口语；不确定就追问，不替用户承诺或花钱。"
+                    "先区分事实、感受和未知动机；给带态度的具体建议，再给一句可直接发送的口语（可含张力或性相关内容）；不确定就追问，不替用户承诺或花钱。"
                 val answer = kotlinx.coroutines.withTimeoutOrNull(25_000L) {
                     LocalModelRuntime.generate(prompt, "coach:${System.nanoTime()}")
                 }?.trim().orEmpty()
