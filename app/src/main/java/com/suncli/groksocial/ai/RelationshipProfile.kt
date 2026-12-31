@@ -82,7 +82,10 @@ object RelationshipProfile {
 
 
     fun recordInteractionEvidence(context: Context, chatText: String, contactName: String = load(context).contactName) {
-        val normalized = chatText.trim().takeLast(5000)
+        if (contactName.isBlank()) return
+        val normalized = chatText.lineSequence()
+            .filter { it.startsWith("对方：") || it.startsWith("对方:") }
+            .joinToString("\n").takeLast(5000)
         if (normalized.isBlank()) return
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val evidenceKey = contactKey(contactName) + "evidence_"
@@ -104,7 +107,7 @@ object RelationshipProfile {
     }
 
     fun buildPromptContext(context: Context, contactName: String = load(context).contactName): String {
-        val p = if (contactName.isBlank()) load(context) else loadForContact(context, contactName)
+        val p = loadForContact(context, contactName)
         return buildString {
             appendLine("[我的人设资料卡]")
             appendLine("当前人设：${p.personaName}")
@@ -119,7 +122,7 @@ object RelationshipProfile {
             appendLine("我手动评估的亲近度：${p.warmthScore}/100（主观参考值，不是系统测得的好感概率）")
             if (p.contactNotes.isNotBlank()) appendLine("已知事实/互动记录：${p.contactNotes}")
             appendLine("[用户主动汇报并长期保存的关系档案]")
-            appendLine(RelationshipJournal.summary(context, p.contactName))
+            if (p.contactName.isNotBlank()) appendLine(RelationshipJournal.summary(context, p.contactName))
             appendLine("该档案来源为用户主动陈述；若信息不完整，需继续提问，不可将模型推测写成事实。")
             val evidence = context.getSharedPreferences("relationship_profile", Context.MODE_PRIVATE)
                 .getString(contactKey(p.contactName) + "evidence_latest", "").orEmpty()

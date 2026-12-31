@@ -93,7 +93,8 @@ object LocalModelRuntime {
         activityManager.getMemoryInfo(memoryInfo)
         val availableMb = memoryInfo.availMem / (1024L * 1024L)
         val totalMb = memoryInfo.totalMem / (1024L * 1024L)
-        if (memoryInfo.lowMemory || memoryInfo.availMem < 1536L * 1024L * 1024L) {
+        val minMemory = maxOf(1536L * 1024L * 1024L, file.length() * 2L + 512L * 1024L * 1024L)
+        if (memoryInfo.lowMemory || memoryInfo.availMem < minMemory) {
             mutableState.value = Snapshot(
                 status = Status.ERROR,
                 modelPath = file.absolutePath,
@@ -227,12 +228,20 @@ object LocalModelRuntime {
                     conversationTurns += 1
                     output.toString()
                 } catch (cancelled: CancellationException) {
+                    runCatching { conversation?.close() }
+                    conversation = null
+                    activeConversationKey = ""
+                    conversationTurns = 0
                     mutableState.value = mutableState.value.copy(
                         status = Status.READY,
                         message = "本地模型生成已取消"
                     )
                     throw cancelled
                 } catch (error: Exception) {
+                    runCatching { conversation?.close() }
+                    conversation = null
+                    activeConversationKey = ""
+                    conversationTurns = 0
                     mutableState.value = mutableState.value.copy(
                         status = Status.ERROR,
                         message = "本地模型生成失败：${error.message ?: error.javaClass.simpleName}"
