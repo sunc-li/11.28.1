@@ -37,6 +37,21 @@ object WeChatChatWindowDetector {
         }
     }
 
+    /** OCR may recover a sparse chat tree only after explicit screenshot consent.
+     * A real conversation-specific header is required; a generic title/keyboard is not enough.
+     * Hidden or misplaced editable nodes do not invalidate that independent evidence.
+     */
+    fun permitsScopedOcrFallback(signals: Signals): Boolean =
+        !signals.hasSearchField && signals.hasConversationTitle && signals.hasConversationInfo
+
+    /** Reserve a composer strip when the edit node is missing or bounds are unusable. */
+    fun fallbackComposerTop(viewportTop: Int, viewportBottom: Int, density: Float): Int? {
+        val height = viewportBottom - viewportTop
+        if (height <= 0 || density <= 0f) return null
+        val strip = (84 * density).toInt().coerceAtLeast(1)
+        return (viewportBottom - strip).takeIf { it > viewportTop + height * 0.30f }
+    }
+
     fun classify(signals: Signals): Decision {
         if (signals.hasSearchField) return Decision(false, "search-page")
         if (!signals.hasConversationTitle) return Decision(false, "no-conversation-title")

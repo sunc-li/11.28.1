@@ -25,10 +25,10 @@ class CaptureRegressionInstrumentation : Instrumentation() {
             error(label + "; status=" + prefs.getString("capture_state", "") +
                 "; AA=" + prefs.getInt("accessibility_message_candidates", 0))
         }
-        fun fixture(hidden: Boolean = false, search: Boolean = false) {
+        fun fixture(hidden: Boolean = false, search: Boolean = false, sparse: Boolean = false) {
             context.startActivity(Intent().setComponent(ComponentName("com.tencent.mm", "com.tencent.mm.FixtureActivity"))
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                .putExtra("hiddenComposer", hidden).putExtra("search", search))
+                .putExtra("hiddenComposer", hidden).putExtra("search", search).putExtra("sparse", sparse))
             SystemClock.sleep(1200)
             ScreenReaderService.requestCapture()
         }
@@ -99,12 +99,25 @@ class CaptureRegressionInstrumentation : Instrumentation() {
                 prefs.getInt("accessibility_message_candidates", 0) >= 2
             }
             awaitLocalReply()
+            prefs.edit().putBoolean("manual_screen_recognition",true).apply()
+            fixture(sparse = true)
+            await("OCR scope lost on sparse chat with unusable editable node") {
+                ScreenReaderService.currentOcrScope()?.let { it.contact == "甲" && it.base.isBlank() } == true &&
+                    prefs.getInt("accessibility_message_candidates",0) == 0
+            }
+            val sparseScope = ScreenReaderService.currentOcrScope() ?: error("no sparse OCR scope")
+            ScreenReaderService.acceptOcr(sparseScope, "对方：晚饭想吃清汤面", 1, SystemClock.elapsedRealtime())
+            await("OCR-only message not recovered") {
+                prefs.getString("latest_text","").orEmpty().endsWith("对方：晚饭想吃清汤面") &&
+                    prefs.getInt("ocr_message_candidates",0) == 1
+            }
+            prefs.edit().putBoolean("manual_screen_recognition",false).apply()
             ScreenCaptureGate.disable()
             ScreenReaderService.requestCapture()
             await("manual stop did not clear captured text") {
                 prefs.getString("latest_text", "").isNullOrBlank()
             }
-            result.putString("stream", "\nCAPTURE_REGRESSION_PASS: same-name card isolation, memory-only live text, stale action rejection, unanchored lower OCR row, local reply options, normal chat, one-character contact, search rejection, hidden composer, manual stop\n")
+            result.putString("stream", "\nCAPTURE_REGRESSION_PASS: same-name card isolation, memory-only live text, stale action rejection, unanchored lower OCR row, local reply options, normal chat, one-character contact, search rejection, hidden composer, sparse chat OCR-only recovery, manual stop\n")
             finish(Activity.RESULT_OK, result)
         } catch (t: Throwable) {
             result.putString("stream", "\nCAPTURE_REGRESSION_FAIL: " + t.message + "\n")

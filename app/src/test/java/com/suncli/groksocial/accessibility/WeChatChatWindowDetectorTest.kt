@@ -83,4 +83,18 @@ class WeChatChatWindowDetectorTest {
         val chat = "我：到家没\n对方：刚到"
         assertTrue(TranscriptMerger.merge(chat, "未知：杂字") == chat)
     }
+    @Test fun explicitlyScopedOcrDoesNotRequireAnEditableComposerOrReadableBubble() {
+        val sparse = WeChatChatWindowDetector.Signals(false, true, false, hasConversationInfo = true)
+        assertFalse(WeChatChatWindowDetector.classify(sparse).isConversation)
+        assertTrue(WeChatChatWindowDetector.permitsScopedOcrFallback(sparse))
+        assertTrue(WeChatChatWindowDetector.permitsScopedOcrFallback(sparse.copy(keyboardVisible = true)))
+        assertFalse(WeChatChatWindowDetector.permitsScopedOcrFallback(sparse.copy(hasSearchField = true)))
+        assertFalse(WeChatChatWindowDetector.permitsScopedOcrFallback(sparse.copy(hasConversationTitle = false)))
+        assertFalse(WeChatChatWindowDetector.permitsScopedOcrFallback(sparse.copy(hasConversationInfo = false)))
+    }
+
+    @Test fun fallbackCropExcludesComposerAndKeyboardInResizedViewport() {
+        org.junit.Assert.assertEquals(948, WeChatChatWindowDetector.fallbackComposerTop(0, 1200, 3f))
+        org.junit.Assert.assertNull(WeChatChatWindowDetector.fallbackComposerTop(50, 70, 3f))
+    }
 }

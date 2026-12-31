@@ -192,17 +192,22 @@ class ScreenReaderService : AccessibilityService() {
     private fun foregroundChatRoot(): AccessibilityNodeInfo? {
         val active = rootInActiveWindow
         val activePackage = active?.packageName?.toString().orEmpty()
-        val topApp = runCatching {
-            windows.filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
-                .maxByOrNull { it.layer }
-        }.getOrNull()
+        val visibleWindows = runCatching { windows }.getOrDefault(emptyList())
+        val topApp = visibleWindows.filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
+            .maxByOrNull { it.layer }
         val topRoot = runCatching { topApp?.root }.getOrNull()
         if (active != null && isSupportedChatApp(activePackage)) {
             if (topApp != null && topApp.id != active.windowId) return topRoot
             return active
         }
-        val transient = (active == null && (topApp?.isActive == true || topApp?.isFocused == true)) ||
-            activePackage == packageName || activePackage.contains("inputmethod", true) || activePackage.contains("keyboard", true)
+        // ColorOS IMEs do not necessarily have "keyboard" or "inputmethod" in their package.
+        val imeOwnsFocus = visibleWindows.any {
+            it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD &&
+                (it.id == active?.windowId || it.isActive || (active == null && it.isFocused))
+        }
+        val transient = (active == null && (topApp?.isActive == true || topApp?.isFocused == true || imeOwnsFocus)) ||
+            activePackage == packageName || (active != null && visibleWindows.any { it.id == active.windowId && it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD }) ||
+            activePackage.contains("inputmethod", true) || activePackage.contains("keyboard", true)
         return if (transient) topRoot ?: active else active
     }
 
@@ -745,7 +750,10 @@ class ScreenReaderService : AccessibilityService() {
         val corrected = unique.map { rawLine ->
             val line = rawLine.copy(attribution = MessageAttribution.withAvatar(rawLine.attribution,
                 rawLine.left, rawLine.right, rawLine.top, rawLine.bottom, width, avatars))
-            val correction = prefs.getString(MessageAttribution.correctionKey(root.packageName?.toString().orEmpty(), Cards.bound.ifBlank{contact}, normalizeChatText(line.text)), "").orEmpty()
+            val source = root.packageName?.toString().orEmpty()
+            val sameConversation = Cards.session == "$source/${root.windowId}/$contact"
+            val correctionContact = if (sameConversation) Cards.bound.ifBlank { contact } else contact
+            val correction = prefs.getString(MessageAttribution.correctionKey(source, correctionContact, normalizeChatText(line.text)), "").orEmpty()
             val sender = when (correction) {
                 "ME" -> MessageAttribution.Sender.ME
                 "OTHER" -> MessageAttribution.Sender.OTHER
@@ -860,22 +868,21 @@ class ScreenReaderService : AccessibilityService() {
             for (i in 0 until node.childCount) node.getChild(i)?.let { stack.addLast(it) }
         }
         val hasChatToolbar = toolbar.size >= 2 && toolbar.keys.any { it == "voice" || it == "emoji" || it == "more" }
-        val decision = WeChatChatWindowDetector.classify(
-            WeChatChatWindowDetector.Signals(
-                composerTop != null, hasConversationTitle, hasBubbleLikeText,
-                hasChatToolbar, keyboardVisible, hasMessageSemantics, hasSearchField, hasConversationInfo, toolbar.isNotEmpty()
-            )
+        val signals = WeChatChatWindowDetector.Signals(
+            composerTop != null, hasConversationTitle, hasBubbleLikeText,
+            hasChatToolbar, keyboardVisible, hasMessageSemantics, hasSearchField, hasConversationInfo, toolbar.isNotEmpty()
         )
+        val decision = WeChatChatWindowDetector.classify(signals)
         // Without a recognised editable node, exclude the toolbar row or a
         // conservative composer band above the confirmed keyboard from OCR.
-        val fallbackTop = if (hasChatToolbar) toolbar.values.minOrNull()
-            else if (toolbar.isNotEmpty()) toolbar.values.minOrNull()
-            else if ((keyboardVisible && hasMessageSemantics) || (hasConversationInfo && hasBubbleLikeText))
-                viewportBottom - (metrics.density * 84).toInt()
-            else null
-        val ocrOnly = !decision.isConversation && !hasSearchField && hasConversationInfo && hasConversationTitle && editableCount == 0
+        val fallbackTop = toolbar.values.minOrNull() ?:
+            WeChatChatWindowDetector.fallbackComposerTop(viewportTop, viewportBottom, metrics.density)
+        // The title + conversation-info affordance can confirm a scoped, explicitly
+        // authorized OCR view even if an OEM exposes a misplaced/empty edit node.
+        val ocrOnly = !decision.isConversation &&
+            WeChatChatWindowDetector.permitsScopedOcrFallback(signals) && fallbackTop != null
         val confirmedTop = if (decision.isConversation) (composerTop ?: fallbackTop)
-            else if (ocrOnly) (viewportBottom - (metrics.density * 84).toInt()).coerceAtLeast(1) else null
+            else if (ocrOnly) fallbackTop else null
         val diagnostics = "${decision.reason}；输入节点 ${editableCount}，工具栏 ${toolbar.size}，标题 ${if (hasConversationTitle) 1 else 0}，键盘 ${if (keyboardVisible) 1 else 0}"
         return WeChatWindowInspection(decision, confirmedTop, diagnostics, ocrOnly)
     }

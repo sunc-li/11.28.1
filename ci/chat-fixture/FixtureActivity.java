@@ -33,6 +33,7 @@ public class FixtureActivity extends Activity {
         TextView detail=label("聊天信息",14); detail.setContentDescription("聊天信息");
         header.addView(detail,new LinearLayout.LayoutParams(dp(86),dp(56)));
         page.addView(header);
+        boolean sparse = intent.getBooleanExtra("sparse", false);
         LinearLayout messages=new LinearLayout(this); messages.setOrientation(LinearLayout.VERTICAL);
         page.addView(messages,new LinearLayout.LayoutParams(-1,0,1));
         android.view.View gap=new android.view.View(this);
@@ -43,10 +44,19 @@ public class FixtureActivity extends Activity {
         TextView second=label("晚饭想吃火锅吗",18);
         LinearLayout.LayoutParams p2=new LinearLayout.LayoutParams(-2,dp(48)); p2.leftMargin=dp(38);
         messages.addView(second,p2);
+        if (sparse) {
+            first.setImportantForAccessibility(android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            second.setImportantForAccessibility(android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            // OEM-like stray editable node: visible well above the true composer,
+            // not a search control and not a valid bottom input box.
+            EditText stray = new EditText(this);
+            stray.setSingleLine(true);
+            messages.addView(stray,new LinearLayout.LayoutParams(-1,dp(40)));
+        }
         LinearLayout composer = new LinearLayout(this);
         TextView emoji=label("表情",14);
-        composer.addView(emoji,new LinearLayout.LayoutParams(dp(52),dp(48)));
-        if (!intent.getBooleanExtra("hiddenComposer",false)) {
+        if (!sparse) composer.addView(emoji,new LinearLayout.LayoutParams(dp(52),dp(48)));
+        if (!sparse && !intent.getBooleanExtra("hiddenComposer",false)) {
             EditText input=new EditText(this); input.setSingleLine();
             composer.addView(input,new LinearLayout.LayoutParams(0,dp(48),1));
         } else {
