@@ -419,7 +419,7 @@ class OverlayService : Service() {
                 if (ScreenCaptureGate.allowsAnalysis() && ScreenReaderService.verify(chat, Cards.epoch)) {
                     next.putExtra("snapshot",chat.takeLast(3000))
                     next.putExtra("person",p.getString("contact_display_name","").orEmpty().take(80))
-                    next.putExtra("heard",p.getString("latest_playback_text","").orEmpty().takeLast(800))
+                    // Legacy playback has no stored contact/snapshot ID. Keep it in the original overlay only.
                 }
                 setCollapsed(true)
                 startActivity(next)

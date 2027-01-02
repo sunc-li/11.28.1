@@ -6,7 +6,6 @@ import android.content.*
 import android.content.pm.PackageManager
 import android.media.*
 import android.os.Bundle
-import android.speech.tts.TextToSpeech
 import android.view.*
 import android.widget.*
 import androidx.activity.ComponentActivity
@@ -39,10 +38,8 @@ class AgentActivity : ComponentActivity() {
     private var memory=mapOf<String,String>()
     private var busy=false
     private val recording=AtomicBoolean()
-    private var tts:TextToSpeech?=null
-    private val audioAttrs=AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
-        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()
-    private var ready=false
+    private lateinit var speech:AgentSpeech
+    private var privateOnly=false
     private var foreground=false
     private var snapshotUsed=false
     private var generation=0
@@ -62,8 +59,8 @@ class AgentActivity : ComponentActivity() {
             .setNegativeButton("取消",null).setPositiveButton("确认"){_,_-> if(!busy) yes()}.show()
     }
     private fun reset() {
-        turns="";quote="";heard="";reference.text="";transcript.text="";answer.text="";input.setText("")
-        tts?.stop()
+        privateOnly=false;turns="";quote="";heard="";reference.text="";transcript.text="";answer.text="";input.setText("")
+        speech.stop()
     }
     private fun applyProfile(data:Map<String,String>,choice:String) {
         reset()
@@ -123,17 +120,16 @@ class AgentActivity : ComponentActivity() {
         reference=label("")
         val chat=intent.getStringExtra("snapshot").orEmpty()
         val person=intent.getStringExtra("person").orEmpty()
-        val audio=intent.getStringExtra("heard").orEmpty()
         intent.replaceExtras(Bundle())
         if(chat.isNotBlank()) {
             reference.text="请核对 "+person.ifBlank{"未知联系人"}+" 的快照，未确认前不使用。"
             button("查看快照，确认后本机分析"){
                 if(snapshotUsed){toast("快照已用，请从目标聊天重新进入");return@button}
-                confirm("确认联系人与归属",person+"\n"+chat+"\n播放转写（来源未核实）："+audio.ifBlank{"未取得，可能被系统限制"}){
+                confirm("确认联系人与归属",person+"\n"+chat+"\n播放转写未与快照绑定，本次不带入。"){
                     reset()
                     snapshotUsed=true
                     quote=chat
-                    heard=audio
+                    privateOnly=true
                     reference.text="本次快照 · "+person+"\n"+chat.takeLast(140)+"\n"+heard.takeLast(80)
                     mode.setSelection(modes.indexOf("分析"))
                     input.setText("分析最新内容并建议如何回复")
@@ -149,7 +145,7 @@ class AgentActivity : ComponentActivity() {
         val mic=row()
         button("我来说",mic){ consent(false) }
         button("听外部声音",mic){ consent(true) }
-        box.addView(Button(this).apply { text="停止收音 / 停播";setOnClickListener {recording.set(false);tts?.stop()} })
+        box.addView(Button(this).apply { text="停止收音 / 停播";setOnClickListener {recording.set(false);speech.stop()} })
         speak=CheckBox(this).apply { text="有耳机时自动朗读本轮回答";box.addView(this) }
         val actions=row()
         button("复制回答",actions){
@@ -158,8 +154,17 @@ class AgentActivity : ComponentActivity() {
                 toast("已复制，请审阅后自行发送")
             }
         }
-        button("耳机朗读",actions){ readAloud() }
+        button("耳机朗读",actions){ speech.read(answer.text.toString()) }
         button("新对话",actions){reset();status.text="已清空本轮"}
+        val speechStatus=label("")
+        speech=AgentSpeech(this){speechStatus.text=it}
+        button("个人对话 · 确认外放一次"){
+            if(privateOnly || mode.selectedItem=="私下拟稿")toast("聊天与外部转写请使用耳机")
+            else if(answer.text.isBlank())toast("请先生成回答")
+            else confirm("允许本次播放到当前媒体设备？","可能从扬声器公开读出个人内容，请确认周围环境。"){
+                speech.read(answer.text.toString(),true)
+            }
+        }
         transcript=label("")
         button("人格记忆 · 编辑、导入与导出"){editor.visibility=if(editor.visibility==View.GONE)View.VISIBLE else View.GONE}
         editor=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL;box.addView(this);visibility=View.GONE }
@@ -171,19 +176,12 @@ class AgentActivity : ComponentActivity() {
             form[k]=EditText(this).apply { setText(memory[k]);maxLines=8;box.addView(this) }
         }
         button("保存配置并清空本轮"){applyProfile(form.mapValues { it.value.text.toString() },mode.selectedItem.toString())}
-        button("载入已保存的上下文和任务"){reset();turns=memory["history"].orEmpty();transcript.text=turns;input.setText(memory["task"])}
+        button("载入已保存的上下文和任务"){reset();turns=memory["history"].orEmpty();privateOnly=turns.isNotBlank();transcript.text=turns;input.setText(memory["task"])}
         button("导入 V1 / V1.1 JSON"){open.launch(arrayOf("*/*"))}
         button("导出已保存配置"){ confirm("导出明文 JSON？","含个人记忆及导入字段，不含本轮。请选择私有本地目录。"){save.launch("agent.json")} }
         button("删除本模块全部记忆"){confirm("确定删除？","外部备份不受影响。"){applyProfile(fields.keys.associateWith { "" },modes.first())}}
         box=parent
         button("原长期记忆与沟通陪练"){startActivity(Intent(this,PersonalAgentActivity::class.java))}
-        tts=TextToSpeech(this){ result->
-            if(result==TextToSpeech.SUCCESS) runCatching {
-                val voice=tts?.voices?.firstOrNull{it.locale.language=="zh" && !it.isNetworkConnectionRequired}
-                ready=voice!=null && tts?.setVoice(voice)==TextToSpeech.SUCCESS &&
-                    tts?.setAudioAttributes(audioAttrs)==TextToSpeech.SUCCESS
-            }
-        }
     }
 
     private fun consent(external:Boolean) {
@@ -200,7 +198,7 @@ class AgentActivity : ComponentActivity() {
     }
     private fun listen(external:Boolean) {
         busy=true
-        tts?.stop()
+        speech.stop()
         recording.set(true)
         val id=++generation
         val draft=input.text.toString()
@@ -226,6 +224,7 @@ class AgentActivity : ComponentActivity() {
                 return@launch
             }
             if(external) {
+                privateOnly=true
                 heard=text
                 reference.text="外部转写（归属未确认）："+text
                 input.setText("分析外部声音的内容并给自然回复建议")
@@ -234,43 +233,29 @@ class AgentActivity : ComponentActivity() {
         }
     }
     private val devices=object:AudioDeviceCallback(){
-        override fun onAudioDevicesRemoved(removed:Array<out AudioDeviceInfo>){tts?.stop()}
-    }
-    private fun readAloud() {
-        if(answer.text.isBlank()) return
-        val manager=getSystemService(AudioManager::class.java)
-        val headset=runCatching {
-            val routes=if(android.os.Build.VERSION.SDK_INT>=33) manager.getAudioDevicesForAttributes(audioAttrs)
-                else manager.getDevices(AudioManager.GET_DEVICES_OUTPUTS).toList()
-            val types=setOf(AudioDeviceInfo.TYPE_WIRED_HEADPHONES,AudioDeviceInfo.TYPE_WIRED_HEADSET,
-                AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,AudioDeviceInfo.TYPE_USB_HEADSET,AudioDeviceInfo.TYPE_BLE_HEADSET)
-            if(android.os.Build.VERSION.SDK_INT>=33) routes.isNotEmpty() && routes.all { it.type in types }
-            else routes.any { it.type in types }
-        }.getOrDefault(false)
-        if(!headset) {toast("未检测到耳机，已跳过朗读");return}
-        if(!ready || tts?.speak(answer.text.take(3500).toString(),TextToSpeech.QUEUE_FLUSH,null,"agent")!=TextToSpeech.SUCCESS)
-            toast("请安装并启用本机离线中文语音")
+        override fun onAudioDevicesRemoved(removed:Array<out AudioDeviceInfo>){speech.stop()}
     }
     override fun onResume(){
         super.onResume();foreground=true
         getSystemService(AudioManager::class.java).registerAudioDeviceCallback(devices,null)
     }
     override fun onPause(){
-        foreground=false;generation++;recording.set(false);tts?.stop()
+        foreground=false;generation++;recording.set(false);speech.stop()
         getSystemService(AudioManager::class.java).unregisterAudioDeviceCallback(devices)
         super.onPause()
     }
-    override fun onDestroy(){tts?.shutdown();super.onDestroy()}
+    override fun onDestroy(){speech.close();super.onDestroy()}
 
     private fun ask(cloud:Boolean) {
         val task=input.text.toString().trim()
         if(task.isEmpty()){toast("请输入问题");return}
         if(task.length>if(cloud)4000 else 350){toast("本轮过长，本地限350字，云端限4000字");return}
         val material=if(heard.isBlank()) quote else
-            quote.takeLast(if(cloud) 3000 else 80)+"\n未知来源转写："+heard.takeLast(if(cloud) 800 else 55)
+            quote+"\n未知来源转写："+heard.takeLast(if(cloud) 800 else 55)
         val prompt=AgentPolicy.prompt(mode.selectedItem.toString(),memory,material,turns,task,!cloud)
         fun runOnce(){
             busy=true;input.isEnabled=false;mode.isEnabled=false
+            if(mode.selectedItem=="私下拟稿") privateOnly=true
             answer.text=""
             status.text=if(cloud)"DeepSeek 单次请求中" else "加载本地模型并生成中…"
             val id=++generation
@@ -290,7 +275,7 @@ class AgentActivity : ComponentActivity() {
                     transcript.text=turns
                     input.setText("")
                     status.text=if(cloud)"云端回答 · 请核实" else "本地回答 · 仅参考部分记忆与最近上下文，请核实"
-                    if(speak.isChecked && foreground && id==generation) readAloud()
+                    if(speak.isChecked && foreground && id==generation) speech.read(answer.text.toString())
                 } catch(e:CancellationException){throw e}
                 catch(e:Exception){
                     status.text=if(cloud)"请求失败，请检查联网、模型权限、密钥和今日限额。未自动重试。"

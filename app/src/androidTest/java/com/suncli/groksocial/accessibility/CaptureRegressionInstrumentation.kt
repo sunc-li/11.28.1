@@ -10,10 +10,26 @@ import android.os.SystemClock
 
 /** Runs only in the CI test APK; accesses a synthetic conversation, never real chat data. */
 class CaptureRegressionInstrumentation : Instrumentation() {
-    override fun onCreate(arguments: Bundle?) { super.onCreate(arguments); start() }
+    private var voiceOnly=false
+    override fun onCreate(arguments: Bundle?) {
+        super.onCreate(arguments)
+        voiceOnly=arguments?.getString("synthetic_voice")=="yes"
+        start()
+    }
 
     override fun onStart() {
         val result = Bundle()
+        if(voiceOnly){
+            try {
+                VoiceAcceptance.run(this)
+                result.putString("stream","VOICE_ACCEPTANCE_PASS")
+                finish(Activity.RESULT_OK,result)
+            } catch(t:Throwable) {
+                android.util.Log.e("VoiceQA","synthetic test failed",t)
+                finish(Activity.RESULT_CANCELED,result)
+            }
+            return
+        }
         val context = targetContext
         val prefs = context.livePrefs()
         fun await(label: String, timeout: Long = 30_000L, predicate: () -> Boolean) {
