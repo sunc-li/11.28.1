@@ -126,6 +126,7 @@ jobs:
           if [[ -z "$TEST_APK" ]]; then TEST_APK="$(find app/build/outputs/apk/androidTest -name "*.apk" | head -1)"; fi
           test -f "$TEST_APK"
           adb install -r "$TEST_APK"
+          adb shell appops set com.suncli.lianyu SYSTEM_ALERT_WINDOW allow
           adb shell settings put secure enabled_accessibility_services com.suncli.lianyu/com.suncli.groksocial.accessibility.ScreenReaderService
           adb shell settings put secure accessibility_enabled 1
           # am instrument can force-stop the target and reset its service binding.
@@ -149,6 +150,12 @@ jobs:
           adb shell dumpsys activity exit-info com.suncli.lianyu | grep 'reason=' || true
           adb logcat -b crash -d | grep -E 'FATAL EXCEPTION|Process: com.suncli' || true
           adb shell settings delete secure enabled_accessibility_services
+          sleep 1
+          adb shell settings put secure enabled_accessibility_services com.suncli.lianyu/com.suncli.groksocial.accessibility.ScreenReaderService
+          adb shell settings put secure accessibility_enabled 1
+          sleep 3
+          adb shell dumpsys accessibility | grep -E 'Bound services|Crashed services|groksocial'
+          adb shell settings delete secure enabled_accessibility_services
           adb shell settings put secure accessibility_enabled 0
           adb shell cmd connectivity airplane-mode enable
           adb shell svc wifi disable
@@ -157,6 +164,7 @@ jobs:
           timeout 320 adb shell am instrument -w -r -e synthetic_voice yes com.suncli.lianyu.test/com.suncli.groksocial.accessibility.CaptureRegressionInstrumentation | tee /tmp/voice-result || true
           adb logcat -d -s VoiceQA:I AndroidRuntime:E | tail -70
           grep 'VOICE_ACCEPTANCE_PASS' /tmp/voice-result
+          grep 'OVERLAY_CONFIRM_PASS' /tmp/frame.log
           grep 'FRAME_OCR_PASS' /tmp/frame.log
           grep -F "CAPTURE_REGRESSION_PASS" "$FIX/capture-result.log"
       - name: Upload verified candidate
@@ -164,4 +172,21 @@ jobs:
         with:
           name: agent-foreground-arm64
           path: app/build/outputs/apk/debug/app-arm64-v8a-debug.apk
+          if-no-files-found: error
+      - name: Build parallel install for devices with a different debug signer
+        run: |
+          set -euo pipefail
+          bash ci/parallel-capture.sh
+          gradle :app:assembleDebug
+          file=app/build/outputs/apk/debug/app-arm64-v8a-debug.apk
+          bt="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)"
+          "$bt" verify --print-certs "$file"
+          "$(dirname "$bt")/aapt" dump badging "$file" > /tmp/parallel-info
+          grep -F "package: name='com.suncli.lianyu.capturetest'" /tmp/parallel-info
+          cp "$file" parallel-capture-arm64.apk
+          sha256sum parallel-capture-arm64.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: parallel-capture-arm64
+          path: parallel-capture-arm64.apk
           if-no-files-found: error
