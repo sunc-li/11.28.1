@@ -1,0 +1,99 @@
+name: Offline synthetic acceptance
+on:
+  pull_request:
+    branches: [ feature/personal-agent-9527 ]
+permissions:
+  contents: read
+concurrency:
+  group: agent-offline-test
+  cancel-in-progress: true
+jobs:
+  build:
+    if: github.head_ref == 'test/agent-offline-71af51d'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.3.1'
+      - name: Prepare verified offline model asset
+        run: |
+          set -euo pipefail
+          mkdir -p app/src/main/assets/models
+          MODEL=app/src/main/assets/models/qwen3_0.6b_nothink_q4_block32_ekv1280.litertlm
+          curl --fail --location --retry 3 --max-time 900 -o "$MODEL" 'https://huggingface.co/litert-community/Qwen3-0.6B-int4/resolve/6aa2daf8aba4aa456797fb8040b36a3948bcfda7/qwen3_0.6b_nothink_q4_block32_ekv1280.litertlm'
+          echo "2df6821ec12702dafd33915e7a1a1adc7c4b053f3672fd9555dfaf3a114c4139  $MODEL" | sha256sum --check
+          curl --fail --location --retry 3 --max-time 60 -o app/src/main/assets/models/LICENSE.txt 'https://www.apache.org/licenses/LICENSE-2.0.txt'
+          curl --fail --location --retry 3 --max-time 600 -o app/src/main/assets/models/vosk-model-small-cn-0.22.zip "https://alphacephei.com/vosk/models/vosk-model-small-cn-0.22.zip"
+          echo "3af8b0e7e0f835ae9d414ce5df580237a3cfb08d586c9fbbb0f7ff29ad5b14ba  app/src/main/assets/models/vosk-model-small-cn-0.22.zip" | sha256sum --check
+          cp THIRD_PARTY_NOTICES.md app/src/main/assets/models/NOTICE.md
+      - name: Synthetic Mandarin fixtures
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq espeak-ng sox
+          mkdir -p app/src/androidTest/assets
+          for speed in 115 155; do
+            espeak-ng -v cmn -s "$speed" -w /tmp/speech.wav '你好，今天天气很好。中国，北京。 一二三四五六七八九。'
+            sox /tmp/speech.wav -r 16000 -c 1 -b 16 -e signed-integer -L -t raw "app/src/androidTest/assets/$speed.pcm" pad 0.5 1
+          done
+      - run: gradle :app:assembleDebug :app:assembleDebugAndroidTest
+      - name: Android 35 emulator launch and capture regression (synthetic data only)
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ ! -e /dev/kvm ]]; then
+            echo "::warning::No KVM on this runner; emulator smoke not executed."
+            exit 1
+          fi
+          sudo chmod a+rw /dev/kvm
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
+          set +o pipefail
+          yes | sdkmanager --licenses >/dev/null
+          set -o pipefail
+          sdkmanager "platform-tools" "emulator" "system-images;android-35;google_apis;x86_64"
+          export ANDROID_USER_HOME="$RUNNER_TEMP/grok-android"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          printf "no\n" | avdmanager create avd -n grok-smoke -p "$ANDROID_AVD_HOME/grok-smoke.avd" -k "system-images;android-35;google_apis;x86_64" --force
+          # avdmanager and emulator may resolve different home defaults on hosted runners.
+          test -f "$ANDROID_AVD_HOME/grok-smoke.avd/config.ini"
+          printf "avd.ini.encoding=UTF-8\npath=%s\npath.rel=avd/grok-smoke.avd\ntarget=android-35\n" "$ANDROID_AVD_HOME/grok-smoke.avd" > "$ANDROID_AVD_HOME/grok-smoke.ini"
+          emulator -list-avds | grep -Fx grok-smoke
+          adb start-server
+          emulator -accel-check || true
+          emulator -avd grok-smoke -no-window -no-boot-anim -no-audio -no-snapshot -gpu swiftshader -accel on -port 5554 -memory 6144 -verbose > "$RUNNER_TEMP/grok-emulator.log" 2>&1 &
+          EMU_PID=$!
+          trap 'adb emu kill >/dev/null 2>&1 || true; kill "$EMU_PID" >/dev/null 2>&1 || true' EXIT
+          if ! timeout 150 adb -s emulator-5554 wait-for-device; then
+            echo "Emulator did not connect before APK installation."
+            tail -140 "$RUNNER_TEMP/grok-emulator.log"
+            exit 1
+          fi
+          boot=0
+          for i in $(seq 1 100); do
+            if [[ "$(adb shell getprop sys.boot_completed | tr -d '\r')" == "1" ]]; then boot=1; break; fi
+            sleep 2
+          done
+          if [[ "$boot" != "1" ]]; then tail -60 "$RUNNER_TEMP/grok-emulator.log"; exit 1; fi
+          adb shell input keyevent 82
+          adb shell getprop ro.build.version.release
+
+          adb install -r app/build/outputs/apk/debug/app-x86_64-debug.apk
+          adb install -r "$(find app/build/outputs/apk/androidTest -name '*.apk' | grep -E 'x86_64|app-debug-androidTest' | head -1)"
+          adb shell cmd connectivity airplane-mode enable
+          adb shell svc wifi disable
+          adb shell svc data disable
+          adb shell settings get global airplane_mode_on
+          adb shell wm size 1080x2700
+          adb shell wm density 280
+          adb logcat -c
+          timeout 380 adb shell am instrument -w -r com.suncli.lianyu.test/com.suncli.groksocial.accessibility.CaptureRegressionInstrumentation | tee /tmp/summary || true
+          adb logcat -d -s AgentQA:I AndroidRuntime:E | tail -65
+          grep 'QA_FINISHED' /tmp/summary
