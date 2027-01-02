@@ -63,7 +63,7 @@ object VoiceAcceptance {
             }
             check(ok)
         }
-        val old="展览厅里有很多不同形状的模型。".repeat(13)
+        val old=(1..14).joinToString("") { "展览厅第$it 排陈列有不同模型。" }
         val test=old+"我最喜欢的风筝颜色是紫色。"+old
         val question="根据已确认的记忆，我最喜欢的风筝颜色是什么？只说颜色。"
         runOnMainSync{
@@ -81,17 +81,21 @@ object VoiceAcceptance {
         log("qwen state="+state.status+" loadMs="+state.lastLoadDurationMs+" generationMs="+state.lastGenerationDurationMs+" syntheticResult="+result.take(50))
         check(result.contains("紫") && state.generatedChunks>0)
         runOnMainSync{click("个人对话 · 确认外放一次")}
-        waitFor(8000){
+        val end=SystemClock.elapsedRealtime()+8000
+        while(true){
             val n=uiAutomation.rootInActiveWindow?.findAccessibilityNodeInfosByText("确认")?.firstOrNull{it.text?.toString()=="确认"}
-            n?.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK)==true
+            if(n?.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK)==true)break
+            check(SystemClock.elapsedRealtime()<end)
+            SystemClock.sleep(200)
         }
         waitFor(50000){views().any{it.text.contains("朗读结束") || it.text.contains("离线朗读失败") || it.text.contains("超时")}}
+        var label=""
         runOnMainSync{
-            val label=views().firstOrNull{it.text.contains("朗读结束")}?.text
-            log("playback status=$label")
-            check(label!=null)
+            label=views().firstOrNull{it.text.contains("朗读结束") || it.text.contains("超时") || it.text.contains("离线朗读失败")}?.text.toString()
             a.finish()
         }
+        log("playback status=$label")
+        check(label.contains("朗读结束"))
         log("VOICE_ACCEPTANCE_PASS")
     }
 }

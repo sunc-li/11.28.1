@@ -6,7 +6,6 @@ import android.speech.tts.*
 import androidx.activity.ComponentActivity
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.*
-import kotlin.math.min
 
 class AgentSpeech(private val page:ComponentActivity,private val report:(String)->Unit) {
     private val attrs=AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
@@ -16,11 +15,12 @@ class AgentSpeech(private val page:ComponentActivity,private val report:(String)
     private var installed=false
     private var active:Job?=null
     private var pending:Pair<String,CompletableDeferred<Int>>?=null
+    private var started:CompletableDeferred<Unit>?=null
     private var player:AudioTrack?=null
     private val fallbackHint="系统无可用离线中文音色。可在系统文字转语音设置安装中文语音包后重新进入。"
     private val localHint="内置普通话用于中文短句，英文、多音字和数字可能读错。"
     private fun complete(id:String?,code:Int) {
-        page.runOnUiThread {pending?.takeIf{it.first==id}?.second?.complete(code)}
+        page.runOnUiThread {pending?.takeIf{it.first==id}?.let{ started?.complete(Unit); it.second.complete(code) }}
     }
     init {
         report("检测系统离线中文语音…")
@@ -34,7 +34,9 @@ class AgentSpeech(private val page:ComponentActivity,private val report:(String)
                 result==TextToSpeech.SUCCESS && voices.any{t.setVoice(it)==TextToSpeech.SUCCESS} &&
                     t.setAudioAttributes(attrs)==TextToSpeech.SUCCESS &&
                     t.setOnUtteranceProgressListener(object:UtteranceProgressListener(){
-                        override fun onStart(id:String){}
+                        override fun onStart(id:String){
+                            page.runOnUiThread {if(pending?.first==id)started?.complete(Unit)}
+                        }
                         override fun onDone(id:String)=complete(id,0)
                         override fun onError(id:String)=complete(id,-1)
                         override fun onError(id:String,code:Int)=complete(id,code)
@@ -66,19 +68,21 @@ class AgentSpeech(private val page:ComponentActivity,private val report:(String)
         check(allowSpeaker || headset())
         val track=AudioTrack.Builder().setAudioAttributes(attrs).setAudioFormat(AudioFormat.Builder()
             .setSampleRate(24000).setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-            .setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build()).setBufferSizeInBytes(48000).build()
+            .setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
+            // Fully synthesized clips may be shorter than a streaming start threshold.
+            .setTransferMode(AudioTrack.MODE_STATIC)
+            .setBufferSizeInBytes(samples.size*2).build()
         player=track
         try {
+            check(track.write(samples,0,samples.size)==samples.size)
+            check(allowSpeaker || headset())
             track.play()
-            var pos=0
-            while(track.playbackHeadPosition<samples.size){
-                currentCoroutineContext().ensureActive()
-                check(allowSpeaker || headset())
-                if(pos<samples.size) {
-                    val n=track.write(samples,pos,min(4800,samples.size-pos),AudioTrack.WRITE_NON_BLOCKING)
-                    check(n>=0);pos+=n
+            withTimeout(5000L+samples.size*1000L/24000L) {
+                while(track.playbackHeadPosition<samples.size){
+                    currentCoroutineContext().ensureActive()
+                    check(allowSpeaker || headset())
+                    delay(35)
                 }
-                delay(40)
             }
         } finally {
             if(player===track)player=null
@@ -95,10 +99,16 @@ class AgentSpeech(private val page:ComponentActivity,private val report:(String)
                 if(installed){
                     val id=java.util.UUID.randomUUID().toString()
                     val done=CompletableDeferred<Int>()
+                    val begin=CompletableDeferred<Unit>()
+                    started=begin
                     pending=id to done
                     report("系统离线朗读中")
                     val accepted=engine?.speak(text.take(3500),TextToSpeech.QUEUE_FLUSH,null,id)==TextToSpeech.SUCCESS
-                    val code=if(accepted)withTimeoutOrNull(12000L+text.length.coerceAtMost(3500)*500L){done.await()} else -1
+                    val code=when {
+                        !accepted -> -1
+                        withTimeoutOrNull(8000L){begin.await()}==null -> null
+                        else -> withTimeoutOrNull(12000L+text.length.coerceAtMost(3500)*500L){done.await()}
+                    }
                     pending=null
                     if(code==0){report(if(text.length>3500)"已读前3500字" else "系统朗读结束");return@launch}
                     engine?.stop()
