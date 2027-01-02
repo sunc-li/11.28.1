@@ -4,6 +4,19 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class AgentPolicyTest {
+    @Test fun memoryAndSource() {
+        val filler="虚构的长句。".repeat(45)
+        val data=mapOf("confirmed" to filler+"最喜欢的风筝颜色是紫色。"+filler,"pending" to "风筝尺寸未知")
+        val p=AgentPolicy.prompt("分析",data,"未知："+"长".repeat(200),"助手：推测","风筝颜色是什么",true)
+        assertTrue(p.contains("紫色") && p.contains("待确认：风筝尺寸未知") && p.contains("未知：…"))
+        assertFalse(com.suncli.groksocial.ai.AppDataBackupPolicy.permitted("agent.private.v1"))
+    }
+    @Test fun offlineVoices(){
+        assertTrue(AgentPolicy.installed("zh",false,false))
+        assertFalse(AgentPolicy.installed("zh",false,true))
+        assertFalse(AgentPolicy.installed("zh",true,false))
+        assertFalse(AgentPolicy.installed("en",false,false))
+    }
     @Test fun profile() {
         val keys=listOf("core","confirmed","seen","state","pending","history","task")
         val sample=keys.associateWith { "synthetic-"+it }
