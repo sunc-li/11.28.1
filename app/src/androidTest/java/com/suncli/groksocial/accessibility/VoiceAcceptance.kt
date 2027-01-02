@@ -77,6 +77,7 @@ object VoiceAcceptance {
         var result=""
         runOnMainSync{result=views().firstOrNull{it.text.contains("助手：")}?.text.toString().substringAfter("助手：","")}
         val state=LocalModelRuntime.state.value
+        if(state.status==LocalModelRuntime.Status.ERROR)log("synthetic load status="+state.message.take(180)+" availableMiB="+state.availableMemoryMb)
         log("qwen state="+state.status+" loadMs="+state.lastLoadDurationMs+" generationMs="+state.lastGenerationDurationMs+" syntheticResult="+result.take(50))
         check(result.contains("紫") && state.generatedChunks>0)
         runOnMainSync{click("个人对话 · 确认外放一次")}

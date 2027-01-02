@@ -77,7 +77,7 @@ jobs:
           emulator -list-avds | grep -Fx grok-smoke
           adb start-server
           emulator -accel-check || true
-          emulator -avd grok-smoke -no-window -no-boot-anim -no-audio -no-snapshot -gpu swiftshader -accel on -port 5554 -memory 3072 -verbose > "$RUNNER_TEMP/grok-emulator.log" 2>&1 &
+          emulator -avd grok-smoke -no-window -no-boot-anim -no-audio -no-snapshot -gpu swiftshader -accel on -port 5554 -memory 6144 -verbose > "$RUNNER_TEMP/grok-emulator.log" 2>&1 &
           EMU_PID=$!
           trap 'adb emu kill >/dev/null 2>&1 || true; kill "$EMU_PID" >/dev/null 2>&1 || true' EXIT
           if ! timeout 150 adb -s emulator-5554 wait-for-device; then
