@@ -342,7 +342,7 @@ private fun GrokSocialApp(requestScreenCapture: Boolean = false) {
                                 Text(status, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 Button(onClick = { selectedSection = "floating" }, modifier = Modifier.fillMaxWidth()) { Text("悬浮助手与权限设置") }
                                 Button(onClick = { selectedSection = "cloud" }, modifier = Modifier.fillMaxWidth()) { Text("DeepSeek 模型与费用控制") }
-                                Button(onClick = { context.startActivity(Intent(context, PersonalAgentActivity::class.java)) }, modifier = Modifier.fillMaxWidth()) { Text("我的智能体 · 长期记忆") }
+                                Button(onClick = { context.startActivity(Intent(context, AgentActivity::class.java)) }, modifier = Modifier.fillMaxWidth()) { Text("我的智能体 · 对话与记忆") }
                                  OutlinedButton(onClick = { context.startActivity(Intent(context, ChatHistoryActivity::class.java)) }, modifier = Modifier.fillMaxWidth()) { Text("聊天历史与互动复盘") }
                                  OutlinedButton(onClick = { context.startActivity(Intent(context, MediaInsightActivity::class.java)) }, modifier = Modifier.fillMaxWidth()) { Text("图片、表情包和语音文件分析") }
                                  OutlinedButton(onClick = { context.startActivity(Intent(context, DataBackupActivity::class.java)) }, modifier = Modifier.fillMaxWidth()) { Text("完整资料备份与恢复") }

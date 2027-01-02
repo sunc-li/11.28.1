@@ -410,9 +410,19 @@ class OverlayService : Service() {
         body!!.addView(liveActions)
         val controls = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         val chatButton = Button(this).apply {
-            text = "和小云聊天"; textSize = 10f
+            text = "智能体"; textSize = 10f
             setOnClickListener {
-                startActivity(Intent(this@OverlayService, com.suncli.groksocial.PersonalAgentActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                val p = livePrefs()
+                val chat = p.getString("latest_text","").orEmpty()
+                val next = Intent(this@OverlayService, com.suncli.groksocial.AgentActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_MULTIPLE_TASK)
+                if (ScreenCaptureGate.allowsAnalysis() && ScreenReaderService.verify(chat, Cards.epoch)) {
+                    next.putExtra("snapshot",chat.takeLast(3000))
+                    next.putExtra("person",p.getString("contact_display_name","").orEmpty().take(80))
+                    next.putExtra("heard",p.getString("latest_playback_text","").orEmpty().takeLast(800))
+                }
+                setCollapsed(true)
+                startActivity(next)
             }
         }
         captureToggle = Button(this).apply {

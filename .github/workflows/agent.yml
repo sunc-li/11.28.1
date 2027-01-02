@@ -1,7 +1,7 @@
 name: Agent candidate
 on:
-  push:
-    branches: [ feature/personal-agent-9527 ]
+  pull_request:
+    branches: [ fix/rc2-redesign-capture ]
 permissions:
   contents: read
 concurrency:
@@ -9,6 +9,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   build:
+    if: github.head_ref == 'feature/personal-agent-9527'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
