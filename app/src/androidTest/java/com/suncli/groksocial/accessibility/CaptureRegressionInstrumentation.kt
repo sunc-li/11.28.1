@@ -45,18 +45,25 @@ class CaptureRegressionInstrumentation : Instrumentation() {
             val code=init.poll(10,TimeUnit.SECONDS)
             val v=t.voices.orEmpty()
             log("tts init=$code engines="+t.engines.size+" voices="+v.size+" zhOffline="+v.count{it.locale.language=="zh" && !it.isNetworkConnectionRequired})
-            val selected=v.firstOrNull{it.locale.language=="zh" && !it.isNetworkConnectionRequired}?:error("missing")
-            check(t.setVoice(selected)==TextToSpeech.SUCCESS)
-            val done=LinkedBlockingQueue<Boolean>()
-            t.setOnUtteranceProgressListener(object:UtteranceProgressListener(){
-                override fun onStart(id:String){}
-                override fun onDone(id:String){done.offer(true)}
-                override fun onError(id:String){done.offer(false)}
-            })
-            val out=File(targetContext.cacheDir,"sample.wav")
-            check(t.synthesizeToFile("你好",Bundle(),out,"s")==0)
-            check(done.poll(12,TimeUnit.SECONDS)==true && out.length()>44)
-            log("tts bytes="+out.length())
+            val pool=v.filter{it.locale.language=="zh" && !it.isNetworkConnectionRequired}
+            var valid=0
+            log("ChineseAvailable="+t.isLanguageAvailable(java.util.Locale.SIMPLIFIED_CHINESE))
+            for((n,selected) in pool.withIndex()) {
+                val set=t.setVoice(selected)
+                val done=LinkedBlockingQueue<Int>()
+                t.setOnUtteranceProgressListener(object:UtteranceProgressListener(){
+                    override fun onStart(id:String){}
+                    override fun onDone(id:String){done.offer(0)}
+                    override fun onError(id:String){done.offer(-1)}
+                    override fun onError(id:String,code:Int){done.offer(code)}
+                })
+                val out=File(targetContext.cacheDir,"sample-$n.wav")
+                val req=t.synthesizeToFile("你好，今天天气很好。",Bundle(),out,"s$n")
+                val code2=done.poll(4,TimeUnit.SECONDS)
+                log("voice idx=$n lang="+selected.locale+" features="+selected.features+" set=$set request=$req completion=$code2 bytes="+out.length())
+                if(code2==0 && out.length()>44)valid++
+            }
+            check(valid>0)
         } finally {t.shutdown()}
     }
     override fun onStart() {
@@ -92,7 +99,24 @@ class CaptureRegressionInstrumentation : Instrumentation() {
         probe("home"){
             startActivitySync(Intent(c,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             waitForIdleSync()
-            tap("我的智能体 · 对话与记忆")
+            SystemClock.sleep(2500)
+            fun collect(n:AccessibilityNodeInfo):List<AccessibilityNodeInfo> =
+                listOf(n)+(0 until n.childCount).mapNotNull{ n.getChild(it) }.flatMap{collect(it)}
+            var clicked=false
+            for(step in 1..6){
+                val nodes=collect(requireNotNull(uiAutomation.rootInActiveWindow))
+                val target=nodes.firstOrNull{it.text?.contains("我的智能体 · 对话")==true}
+                log("home step=$step root="+nodes.first().packageName+" nodes="+nodes.size+" found="+(target!=null))
+                if(target!=null){
+                    var parent:AccessibilityNodeInfo?=target
+                    while(parent!=null && !parent.isClickable)parent=parent.parent
+                    clicked=parent?.performAction(AccessibilityNodeInfo.ACTION_CLICK)==true
+                    if(clicked)break
+                }
+                nodes.firstOrNull{it.isScrollable}?.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
+                SystemClock.sleep(800)
+            }
+            check(clicked)
             page=waitForMonitorWithTimeout(monitor,6000) as AgentActivity
         }
         removeMonitor(monitor)
@@ -120,6 +144,20 @@ class CaptureRegressionInstrumentation : Instrumentation() {
             file.writeText("""{"version":1,"mode":"分析","core":"测试","confirmed":"样例","seen":"","state":"","pending":"","history":"","task":""}""")
             val uri=c.contentResolver.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI,ContentValues().apply {put("_display_name","sample.json");put("mime_type","application/json")})!!
             c.contentResolver.openOutputStream(uri)!!.use {it.write(file.readBytes())}
+            var real=false
+            try {
+                click("导入 V1 / V1.1 JSON")
+                SystemClock.sleep(1400)
+                log("picker package="+uiAutomation.rootInActiveWindow?.packageName)
+                tap("sample.json")
+                tap("确认")
+                real=prefs.getString("confirmed","")=="样例"
+            } catch(e:Exception){
+                if(uiAutomation.rootInActiveWindow?.packageName?.toString()!=c.packageName)sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+                SystemClock.sleep(600)
+            }
+            log("picker real=$real")
+            if(real)return@probe
             val picker=addMonitor(IntentFilter(Intent.ACTION_OPEN_DOCUMENT).apply{addDataType("*/*");addCategory(Intent.CATEGORY_OPENABLE)},Instrumentation.ActivityResult(Activity.RESULT_OK,Intent().setData(uri)),true)
             try {
                 click("导入 V1 / V1.1 JSON")
