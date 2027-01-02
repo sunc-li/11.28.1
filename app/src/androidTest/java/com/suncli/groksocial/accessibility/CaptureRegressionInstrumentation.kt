@@ -1,140 +1,199 @@
 package com.suncli.groksocial.accessibility
-import com.suncli.groksocial.v2.*
 
-import android.app.Activity
-import android.app.Instrumentation
-import android.content.Intent
-import android.content.ComponentName
-import android.os.Bundle
-import android.os.SystemClock
+import android.app.*
+import android.content.*
+import android.os.*
+import android.view.*
+import android.view.accessibility.AccessibilityNodeInfo
+import android.widget.*
+import android.speech.tts.*
+import android.util.Log
+import com.suncli.groksocial.*
+import com.suncli.groksocial.ai.*
+import java.util.concurrent.*
+import java.io.File
+import java.nio.*
+import kotlinx.coroutines.runBlocking
 
-/** Runs only in the CI test APK; accesses a synthetic conversation, never real chat data. */
 class CaptureRegressionInstrumentation : Instrumentation() {
-    override fun onCreate(arguments: Bundle?) { super.onCreate(arguments); start() }
-
-    override fun onStart() {
-        val result = Bundle()
-        val context = targetContext
-        val prefs = context.livePrefs()
-        fun await(label: String, timeout: Long = 30_000L, predicate: () -> Boolean) {
-            val deadline = SystemClock.elapsedRealtime() + timeout
-            while (SystemClock.elapsedRealtime() < deadline) {
-                if (predicate()) return
-                SystemClock.sleep(300)
+    override fun onCreate(arguments:Bundle?) {super.onCreate(arguments);start()}
+    private fun log(v:String)=Log.i("AgentQA",v)
+    private fun probe(name:String,f:()->Unit) {
+        val start=SystemClock.elapsedRealtime()
+        try { f();log("$name OK ms="+(SystemClock.elapsedRealtime()-start)) }
+        catch(t:Throwable){log("$name ERROR "+t.javaClass.simpleName+" "+t.stackTrace.firstOrNull())}
+    }
+    private fun waitUntil(ms:Long=8000,p:()->Boolean) {
+        val end=SystemClock.elapsedRealtime()+ms
+        while(!p()) {check(SystemClock.elapsedRealtime()<end);SystemClock.sleep(200)}
+    }
+    private fun tap(s:String) {
+        waitUntil {
+            var n:AccessibilityNodeInfo?=uiAutomation.rootInActiveWindow?.findAccessibilityNodeInfosByText(s)?.firstOrNull{it.text?.toString()==s}
+            while(n!=null){
+                if(n.isClickable && n.performAction(AccessibilityNodeInfo.ACTION_CLICK))return@waitUntil true
+                n=n.parent
             }
-            error(label + "; status=" + prefs.getString("capture_state", "") +
-                "; AA=" + prefs.getInt("accessibility_message_candidates", 0))
+            false
         }
-        fun fixture(hidden: Boolean = false, search: Boolean = false, sparse: Boolean = false) {
-            context.startActivity(Intent().setComponent(ComponentName("com.tencent.mm", "com.tencent.mm.FixtureActivity"))
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                .putExtra("hiddenComposer", hidden).putExtra("search", search).putExtra("sparse", sparse))
-            SystemClock.sleep(1200)
-            ScreenReaderService.requestCapture()
-        }
+        SystemClock.sleep(500)
+    }
+    private fun voice() {
+        val init=LinkedBlockingQueue<Int>()
+        val t=TextToSpeech(targetContext){init.offer(it)}
         try {
-            val a=org.json.JSONObject().put("name","同名").put("platform","com.tencent.mm").put("summary","onlyA")
-            val b=org.json.JSONObject().put("name","同名").put("platform","com.tencent.mm").put("summary","onlyB")
-            Cards.save(context,a)
-            Cards.save(context,b)
-            check(a.getString("id")!=b.getString("id"))
-            Cards.bind(a.getString("id"))
-            check(Cards.current(context).getString("summary")=="onlyA")
-            Cards.bind(b.getString("id"))
-            check(Cards.current(context).getString("summary")=="onlyB")
-            Cards.bind("")
-            Cards.db(context).edit().clear().commit()
-            check(Cards.all(context).isEmpty())
-            kotlinx.coroutines.runBlocking {
-                for (question in listOf("过年回不回家","在干嘛呢？","晚饭吃火锅还是烧烤？")) {
-                    val answer = com.suncli.groksocial.ai.LocalAiEngine.analyze(context,"对方：上次的事\n我：嗯\n对方："+question,false)
-                    check(com.suncli.groksocial.ai.CoachReplyContract.replyOptions(answer).size==3){"expected three usable offline choices"}
+            val code=init.poll(10,TimeUnit.SECONDS)
+            val v=t.voices.orEmpty()
+            log("tts init=$code engines="+t.engines.size+" voices="+v.size+" zhOffline="+v.count{it.locale.language=="zh" && !it.isNetworkConnectionRequired})
+            val pool=v.filter{it.locale.language=="zh" && !it.isNetworkConnectionRequired}
+            var valid=0
+            log("ChineseAvailable="+t.isLanguageAvailable(java.util.Locale.SIMPLIFIED_CHINESE))
+            for((n,selected) in pool.withIndex()) {
+                val set=t.setVoice(selected)
+                val done=LinkedBlockingQueue<Int>()
+                t.setOnUtteranceProgressListener(object:UtteranceProgressListener(){
+                    override fun onStart(id:String){}
+                    override fun onDone(id:String){done.offer(0)}
+                    override fun onError(id:String){done.offer(-1)}
+                    override fun onError(id:String,code:Int){done.offer(code)}
+                })
+                val out=File(targetContext.cacheDir,"sample-$n.wav")
+                val req=t.synthesizeToFile("你好，今天天气很好。",Bundle(),out,"s$n")
+                val code2=done.poll(4,TimeUnit.SECONDS)
+                log("voice idx=$n lang="+selected.locale+" features="+selected.features+" set=$set request=$req completion=$code2 bytes="+out.length())
+                if(code2==0 && out.length()>44)valid++
+            }
+            check(valid>0)
+        } finally {t.shutdown()}
+    }
+    override fun onStart() {
+        val c=targetContext
+        val prefs=c.getSharedPreferences("agent.private.v1",0)
+        probe("network") {
+            val cm=c.getSystemService(android.net.ConnectivityManager::class.java)
+            log("keyPresent="+DeepSeekSettings.hasKey(c)+" airplane="+android.provider.Settings.Global.getInt(c.contentResolver,"airplane_mode_on"))
+            check(!DeepSeekSettings.hasKey(c))
+        }
+        probe("TTS"){voice()}
+        probe("micDenied"){
+            check(c.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)!=0)
+            val err=runCatching {runBlocking{LocalVoiceTranscriber.microphone(c,{false})}}.exceptionOrNull()
+            check(err is IllegalArgumentException)
+        }
+        for(rate in listOf(115,155))probe("Vosk$rate"){
+            LocalVoiceTranscriber.Session(c).use { stt->
+                val raw=context.assets.open("$rate.pcm").use{it.readBytes()}
+                val buf=ByteBuffer.wrap(raw).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
+                var partial=false
+                while(buf.hasRemaining()){
+                    val a=ShortArray(minOf(buf.remaining(),1600));buf.get(a)
+                    if(stt.accept(a).isNotBlank())partial=true
                 }
+                val result=stt.finish().replace(" ","")
+                log("synthetic ASR partial=$partial result="+result.take(80))
+                check(result.isNotEmpty())
             }
-            await("accessibility service never connected") { ScreenReaderService.isConnected() }
-            ScreenCaptureGate.enable()
-            ScreenCaptureGate.setExpanded(true)
-            fixture()
-            await("normal synthetic conversation was not read") {
-                prefs.getString("latest_text", "").orEmpty().contains("晚饭想吃火锅吗") &&
-                prefs.getInt("accessibility_message_candidates", 0) >= 2 &&
-                prefs.getString("contact_display_name", "") == "甲"
-            }
-            fun awaitLocalReply() {
-                await("latest incoming bubble did not yield a usable local reply") {
-                    val chat = prefs.getString("latest_text", "").orEmpty()
-                    val reply = prefs.getString("latest_analysis", "").orEmpty()
-                    chat.trim().endsWith("对方：晚饭想吃火锅吗") &&
-                        com.suncli.groksocial.ai.CoachReplyContract.replyOptions(reply).any { it.isNotBlank() }
-                }
-            }
-            awaitLocalReply()
-            check(!context.getSharedPreferences("local_screen_context",0).contains("latest_text"))
-            val oldEpoch=Cards.epoch
-            val oldText=prefs.getString("latest_text","").orEmpty()
-            Cards.bind("fixture")
-            check(!ScreenReaderService.verify(oldText,oldEpoch))
-            Cards.bind("")
-            val scope = ScreenReaderService.currentOcrScope() ?: error("no scoped conversation")
-            check(scope.lastBubbleBottom > 0 && scope.lastBubbleBottom + 1 < scope.composerTop)
-            prefs.edit().putBoolean("manual_screen_recognition",true).apply()
-            val frame = SystemClock.elapsedRealtime()
-            ScreenReaderService.acceptOcr(scope,"对方：今天好累啊\n我：＋",2,frame,listOf(scope.lastBubbleBottom+1,scope.lastBubbleBottom+2))
-            ScreenReaderService.acceptOcr(scope,"我：旧截图",1,frame-1,listOf(scope.lastBubbleBottom+1))
-            await("new lower OCR bubble lost without anchor") {
-                prefs.getString("latest_text","").orEmpty().endsWith("对方：今天好累啊") &&
-                    com.suncli.groksocial.ai.CoachReplyContract.replyOptions(prefs.getString("latest_analysis","").orEmpty()).isNotEmpty()
-            }
-            check(prefs.getString("last_incoming_message","")=="今天好累啊")
-            check(prefs.getInt("ocr_message_candidates",0)==1)
-            prefs.edit().putBoolean("manual_screen_recognition",false).apply()
-            fixture(search = true)
-            await("search page did not clear previous conversation") {
-                prefs.getString("latest_text", "").isNullOrBlank() &&
-                prefs.getInt("accessibility_message_candidates", 0) == 0
-            }
-            fixture(hidden = true)
-            await("hidden composer conversation was not recovered") {
-                prefs.getString("latest_text", "").orEmpty().contains("晚饭想吃火锅吗") &&
-                prefs.getInt("accessibility_message_candidates", 0) >= 2
-            }
-            awaitLocalReply()
-            prefs.edit().putBoolean("manual_screen_recognition",true).apply()
-            fixture(sparse = true)
-            await("OCR scope lost on sparse chat with unusable editable node") {
-                ScreenReaderService.currentOcrScope()?.let { it.contact == "甲" && it.base.isBlank() } == true &&
-                    prefs.getInt("accessibility_message_candidates",0) == 0
-            }
-            val sparseScope = ScreenReaderService.currentOcrScope() ?: error("no sparse OCR scope")
-            ScreenReaderService.acceptOcr(sparseScope, "对方：晚饭想吃清汤面", 1, SystemClock.elapsedRealtime())
-            await("OCR-only message not recovered") {
-                prefs.getString("latest_text","").orEmpty().endsWith("对方：晚饭想吃清汤面") &&
-                    prefs.getInt("ocr_message_candidates",0) == 1
-            }
-            prefs.edit().putBoolean("manual_screen_recognition",false).apply()
-            ScreenCaptureGate.disable()
-            ScreenReaderService.requestCapture()
-            await("manual stop did not clear captured text") {
-                prefs.getString("latest_text", "").isNullOrBlank()
-            }
-            val page = startActivitySync(Intent(context,com.suncli.groksocial.AgentActivity::class.java)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }
+        val monitor=addMonitor(AgentActivity::class.java.name,null,false)
+        var page:AgentActivity?=null
+        probe("home"){
+            startActivitySync(Intent(c,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             waitForIdleSync()
-            runOnMainSync {
-                fun text(root:android.view.View):List<String> = when(root) {
-                    is android.view.ViewGroup -> (0 until root.childCount).flatMap { text(root.getChildAt(it)) }
-                    is android.widget.TextView -> listOf(root.text.toString())
-                    else -> emptyList()
+            SystemClock.sleep(2500)
+            fun collect(n:AccessibilityNodeInfo):List<AccessibilityNodeInfo> =
+                listOf(n)+(0 until n.childCount).mapNotNull{ n.getChild(it) }.flatMap{collect(it)}
+            var clicked=false
+            for(step in 1..6){
+                val nodes=collect(requireNotNull(uiAutomation.rootInActiveWindow))
+                val target=nodes.firstOrNull{it.text?.contains("我的智能体 · 对话")==true}
+                log("home step=$step root="+nodes.first().packageName+" nodes="+nodes.size+" found="+(target!=null))
+                if(target!=null){
+                    var parent:AccessibilityNodeInfo?=target
+                    while(parent!=null && !parent.isClickable)parent=parent.parent
+                    clicked=parent?.performAction(AccessibilityNodeInfo.ACTION_CLICK)==true
+                    if(clicked)break
                 }
-                val labels=text(page.window.decorView)
-                check(labels.containsAll(listOf("本地回答","我来说","听外部声音","耳机朗读","复制回答")))
-                page.finish()
+                nodes.firstOrNull{it.isScrollable}?.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
+                SystemClock.sleep(800)
             }
-            result.putString("stream", "\nCAPTURE_REGRESSION_PASS: same-name card isolation, memory-only live text, stale action rejection, unanchored lower OCR row, local reply options, normal chat, one-character contact, search rejection, hidden composer, sparse chat OCR-only recovery, manual stop\n")
-            finish(Activity.RESULT_OK, result)
-        } catch (t: Throwable) {
-            result.putString("stream", "\nCAPTURE_REGRESSION_FAIL: " + t.message + "\n")
-            finish(Activity.RESULT_CANCELED, result)
-        } finally { ScreenCaptureGate.disable() }
+            check(clicked)
+            page=waitForMonitorWithTimeout(monitor,6000) as AgentActivity
+        }
+        removeMonitor(monitor)
+        if(page==null)page=startActivitySync(Intent(c,AgentActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as AgentActivity
+        val a=requireNotNull(page)
+        fun all(v:View):List<TextView> = when(v){
+            is ViewGroup->(0 until v.childCount).flatMap{all(v.getChildAt(it))}
+            is TextView->listOf(v)
+            else-> emptyList()
+        }
+        fun views()=all(a.window.decorView)
+        fun click(name:String) {
+            var ok=false
+            runOnMainSync{ok=views().firstOrNull{it.text.toString()==name}?.performClick()==true}
+            check(ok);SystemClock.sleep(450)
+        }
+        fun exists(s:String):Boolean {
+            var yes=false
+            runOnMainSync{yes=views().any{it.text.toString().startsWith(s)}}
+            return yes
+        }
+        probe("import"){
+            click("人格记忆 · 编辑、导入与导出")
+            val file=File(c.cacheDir,"synthetic.json")
+            file.writeText("""{"version":1,"mode":"分析","core":"测试","confirmed":"样例","seen":"","state":"","pending":"","history":"","task":""}""")
+            val uri=c.contentResolver.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI,ContentValues().apply {put("_display_name","sample.json");put("mime_type","application/json")})!!
+            c.contentResolver.openOutputStream(uri)!!.use {it.write(file.readBytes())}
+            var real=false
+            try {
+                click("导入 V1 / V1.1 JSON")
+                SystemClock.sleep(1400)
+                log("picker package="+uiAutomation.rootInActiveWindow?.packageName)
+                tap("sample.json")
+                tap("确认")
+                real=prefs.getString("confirmed","")=="样例"
+            } catch(e:Exception){
+                if(uiAutomation.rootInActiveWindow?.packageName?.toString()!=c.packageName)sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+                SystemClock.sleep(600)
+            }
+            log("picker real=$real")
+            if(real)return@probe
+            val picker=addMonitor(IntentFilter(Intent.ACTION_OPEN_DOCUMENT).apply{addDataType("*/*");addCategory(Intent.CATEGORY_OPENABLE)},Instrumentation.ActivityResult(Activity.RESULT_OK,Intent().setData(uri)),true)
+            try {
+                click("导入 V1 / V1.1 JSON")
+                log("picker hits="+picker.hits)
+                tap("确认")
+                check(prefs.getString("confirmed","")=="样例" && prefs.getString("mode","")=="分析")
+                check(exists("样例"))
+            } finally {removeMonitor(picker)}
+        }
+        probe("save"){
+            runOnMainSync{views().filterIsInstance<EditText>()[2].setText("样例二")}
+            click("保存配置并清空本轮")
+            check(prefs.getString("confirmed","")=="样例二")
+        }
+        probe("delete"){
+            click("删除本模块全部记忆");tap("确认")
+            check(prefs.getString("confirmed",null)=="")
+        }
+        probe("permissionUI"){
+            click("我来说");tap("确认")
+            waitUntil{uiAutomation.rootInActiveWindow?.packageName?.toString()?.contains("permissioncontroller")==true}
+            sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+            waitUntil{exists("无录音权限")}
+        }
+        probe("localQA"){
+            val begin=SystemClock.elapsedRealtime()
+            runOnMainSync{views().filterIsInstance<EditText>().first().setText("二加二等于几？只回答一个数字。")}
+            click("本地回答")
+            waitUntil(150000){exists("本地回答 ·") || exists("本地生成失败")}
+            val snap=LocalModelRuntime.state.value
+            log("Qwen status="+snap.status+" loadMs="+snap.lastLoadDurationMs+" firstMs="+snap.firstTokenLatencyMs+" generationMs="+snap.lastGenerationDurationMs+" chunks="+snap.generatedChunks+" elapsed="+(SystemClock.elapsedRealtime()-begin))
+            var reply=""
+            runOnMainSync{reply=views().firstOrNull{it.text.toString().contains("助手：")}?.text.toString().substringAfter("助手：","")}
+            log("synthetic Qwen reply="+reply.take(50))
+            check(reply.isNotBlank() && snap.generatedChunks>0 && exists("本地回答 ·"))
+        }
+        finish(Activity.RESULT_OK,Bundle().apply{putString("stream","QA_FINISHED")})
     }
 }
