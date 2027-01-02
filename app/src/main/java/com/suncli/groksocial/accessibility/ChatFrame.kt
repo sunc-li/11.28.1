@@ -8,9 +8,12 @@ object ChatFrame {
     data class Line(val text:String,val l:Int,val t:Int,val r:Int,val b:Int)
     data class Result(val reason:String,val rows:List<String> = emptyList())
     private val blocked=Regex("搜索|通讯录|联系人列表|查找聊天|添加朋友|聊天记录|新朋友|付款|验证码|密码|登录|支付|转账|银行卡|联系人管理|^设置$|^发现$|^朋友圈$|search|contacts",RegexOption.IGNORE_CASE)
+    // ML Kit may separate Chinese characters with word spaces. Keep Latin and numeric boundaries.
+    private val hanSpace=Regex("""(?<=[一-鿿])[\s\p{Z}\u200B]+(?=[一-鿿])""")
+    fun normalize(text:String)=hanSpace.replace(text,"").trim()
     fun evaluate(lines:List<Line>,width:Int,height:Int,area:Area):Result {
         if(width<=0 || height<=0 || lines.isEmpty())return Result("blank")
-        val safe=lines.filter{it.l>=0 && it.r<=width && it.t>=0 && it.b<=height && it.text.isNotBlank()}
+        val safe=lines.map{it.copy(text=normalize(it.text))}.filter{it.l>=0 && it.r<=width && it.t>=0 && it.b<=height && it.text.isNotBlank()}
         if(safe.any{blocked.containsMatchIn(it.text.filterNot(Char::isWhitespace))})return Result("search-or-sensitive")
         val title=safe.any { it.t>=height*.026 && it.b<=height*.15 && (it.l+it.r)/2 in width*25/100..width*75/100 &&
             it.text.length<=36 && it.text.any(Char::isLetter) && it.text !in setOf("消息","微信","聊天信息","返回","抖音","QQ") }

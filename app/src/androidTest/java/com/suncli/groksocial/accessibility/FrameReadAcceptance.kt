@@ -28,6 +28,15 @@ object FrameReadAcceptance {
             canvas.drawText("今天吃什么",w*.09f,h*.35f,paint)
             canvas.drawText("一起吃饭吧",w*.63f,h*.56f,paint)
             canvas.drawText("发送",w*.82f,h*.93f,paint)
+            val pixels=Bitmap.createBitmap(frame,0,0,w,h)
+            val raw=com.google.android.gms.tasks.Tasks.await(
+                ocr.process(com.google.mlkit.vision.common.InputImage.fromBitmap(pixels,0)),15,TimeUnit.SECONDS)
+            raw.textBlocks.flatMap{it.lines}.forEach { line->
+                val box=requireNotNull(line.boundingBox)
+                val side=MessageAttribution.classify(box.left,box.right,w).sender
+                android.util.Log.i("FrameQA","fixture width=$w $box $side [${line.text}]")
+            }
+            if(pixels!==frame)pixels.recycle()
             val q=LinkedBlockingQueue<ChatFrame.Result>()
             runner.runOnMainSync {
                 OneShot.request(expected,ChatFrame.Area.AUTO){q.offer(it)}
@@ -36,6 +45,7 @@ object FrameReadAcceptance {
                 ScopedRead.process(ticket,frame,ocr){}
             }
             val result=requireNotNull(q.poll(10,TimeUnit.SECONDS))
+            android.util.Log.i("FrameQA","fixture rows="+result.rows)
             check(result.rows.any{it.startsWith("对方：") && it.contains("今天")} &&
                 result.rows.any{it.startsWith("我：") && it.contains("吃饭")}){"ML gate: "+CaptureTrace.summary()}
             check(!CaptureTrace.summary().contains("吃饭"))

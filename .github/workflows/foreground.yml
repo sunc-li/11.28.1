@@ -77,7 +77,7 @@ jobs:
           emulator -list-avds | grep -Fx grok-smoke
           adb start-server
           emulator -accel-check || true
-          emulator -avd grok-smoke -no-window -no-boot-anim -no-audio -no-snapshot -gpu swiftshader -accel on -port 5554 -memory 3072 -verbose > "$RUNNER_TEMP/grok-emulator.log" 2>&1 &
+          emulator -avd grok-smoke -no-window -no-boot-anim -no-audio -no-snapshot -gpu swiftshader -accel on -port 5554 -memory 6144 -verbose > "$RUNNER_TEMP/grok-emulator.log" 2>&1 &
           EMU_PID=$!
           trap 'adb emu kill >/dev/null 2>&1 || true; kill "$EMU_PID" >/dev/null 2>&1 || true' EXIT
           if ! timeout 150 adb -s emulator-5554 wait-for-device; then
@@ -146,6 +146,17 @@ jobs:
 
 
           adb logcat -d -s FrameQA:I | tee /tmp/frame.log
+          adb shell dumpsys activity exit-info com.suncli.lianyu | grep 'reason=' || true
+          adb logcat -b crash -d | grep -E 'FATAL EXCEPTION|Process: com.suncli' || true
+          adb shell settings delete secure enabled_accessibility_services
+          adb shell settings put secure accessibility_enabled 0
+          adb shell cmd connectivity airplane-mode enable
+          adb shell svc wifi disable
+          adb shell svc data disable
+          adb logcat -c
+          timeout 320 adb shell am instrument -w -r -e synthetic_voice yes com.suncli.lianyu.test/com.suncli.groksocial.accessibility.CaptureRegressionInstrumentation | tee /tmp/voice-result || true
+          adb logcat -d -s VoiceQA:I AndroidRuntime:E | tail -70
+          grep 'VOICE_ACCEPTANCE_PASS' /tmp/voice-result
           grep 'FRAME_OCR_PASS' /tmp/frame.log
           grep -F "CAPTURE_REGRESSION_PASS" "$FIX/capture-result.log"
       - name: Upload verified candidate

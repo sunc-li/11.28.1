@@ -5,6 +5,10 @@ import org.junit.Test
 import com.suncli.groksocial.accessibility.ForegroundPolicy.Active
 
 class ForegroundPolicyTest {
+    @Test fun chineseOcrSpacing(){
+        assertEquals("今天 AI 2 3 吃饭",ChatFrame.normalize("今 天 AI 2 3 吃　饭"))
+        assertEquals("搜索",ChatFrame.normalize("搜\u200B索"))
+    }
     private val front=ForegroundPolicy.Evidence(2,true,true,false,Active.IME,true,false,false)
     private fun pick(e:ForegroundPolicy.Evidence)=ForegroundPolicy.decide(e)
     @Test fun colorOsIme(){ assertEquals("top",pick(front)) }
