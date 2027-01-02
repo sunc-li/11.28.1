@@ -171,7 +171,13 @@ object LocalModelRuntime {
      * Streams generated text. onChunk is invoked on the dedicated model thread;
      * callers that update UI should switch to Dispatchers.Main themselves.
      */
-    suspend fun generate(prompt: String, conversationKey: String = "default", onChunk: (String) -> Unit = {}): String {
+    suspend fun generate(prompt: String, conversationKey: String = "default", onChunk: (String) -> Unit = {}): String =
+        runModel(prompt, conversationKey, null, onChunk)
+
+    suspend fun agent(prompt:String):String =
+        runModel(prompt, "agent-"+java.util.UUID.randomUUID(), com.suncli.groksocial.AgentPolicy.instruction) {}
+
+    private suspend fun runModel(prompt:String, conversationKey:String, agentInstruction:String?, onChunk:(String)->Unit):String {
         require(prompt.isNotBlank()) { "输入内容不能为空" }
         return lock.withLock {
             withContext(dispatcher) {
@@ -183,7 +189,7 @@ object LocalModelRuntime {
                     val oldConversation = conversation
                     conversation = null
                     runCatching { oldConversation?.close() }
-                    val instruction = Contents.of(
+                    val instruction = Contents.of(agentInstruction ?:
                         """
                         你是 Grok Social「狗头军师」，负责帮助用户理解聊天语境并提出真诚、自然、
                         尊重边界的回复建议。只依据用户提供的聊天内容和联系人档案，不编造事实，

@@ -338,11 +338,11 @@ private fun GrokSocialApp(requestScreenCapture: Boolean = false) {
                                 Text("今天想怎么聊？", style = MaterialTheme.typography.titleLarge)
                                 Button(onClick = { context.startActivity(Intent(context, StudioActivity::class.java)) }, modifier = Modifier.fillMaxWidth()) { Text("恋语工作台 · 对象 / 尺度 / 粘贴练习 / 诊断") }
                                 OutlinedButton(onClick = { context.startActivity(Intent(context, ChatImageActivity::class.java)) },modifier=Modifier.fillMaxWidth()){Text("从相册识别聊天截图")}
-                                Text("读取到聊天文字后会自动进行本机分析；只有你主动开启 DeepSeek 云端分析，且聊天输入框聚焦、系统键盘显示时，才会发送上下文。浏览屏幕、切换页面和闲置等待不会触发云端请求。")
+                                Text("悬浮读屏默认本机分析。智能体页面可独立确认单次云请求。悬浮读屏中，只有你主动开启 DeepSeek 云端分析，且聊天输入框聚焦、系统键盘显示时，才会发送上下文。浏览屏幕、切换页面和闲置等待不会触发云端请求。")
                                 Text(status, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 Button(onClick = { selectedSection = "floating" }, modifier = Modifier.fillMaxWidth()) { Text("悬浮助手与权限设置") }
                                 Button(onClick = { selectedSection = "cloud" }, modifier = Modifier.fillMaxWidth()) { Text("DeepSeek 模型与费用控制") }
-                                Button(onClick = { context.startActivity(Intent(context, PersonalAgentActivity::class.java)) }, modifier = Modifier.fillMaxWidth()) { Text("我的智能体 · 长期记忆") }
+                                Button(onClick = { context.startActivity(Intent(context, AgentActivity::class.java)) }, modifier = Modifier.fillMaxWidth()) { Text("我的智能体 · 对话与记忆") }
                                  OutlinedButton(onClick = { context.startActivity(Intent(context, ChatHistoryActivity::class.java)) }, modifier = Modifier.fillMaxWidth()) { Text("聊天历史与互动复盘") }
                                  OutlinedButton(onClick = { context.startActivity(Intent(context, MediaInsightActivity::class.java)) }, modifier = Modifier.fillMaxWidth()) { Text("图片、表情包和语音文件分析") }
                                  OutlinedButton(onClick = { context.startActivity(Intent(context, DataBackupActivity::class.java)) }, modifier = Modifier.fillMaxWidth()) { Text("完整资料备份与恢复") }

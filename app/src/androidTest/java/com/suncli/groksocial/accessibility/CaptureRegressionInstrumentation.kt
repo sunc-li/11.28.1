@@ -117,6 +117,19 @@ class CaptureRegressionInstrumentation : Instrumentation() {
             await("manual stop did not clear captured text") {
                 prefs.getString("latest_text", "").isNullOrBlank()
             }
+            val page = startActivitySync(Intent(context,com.suncli.groksocial.AgentActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            waitForIdleSync()
+            runOnMainSync {
+                fun text(root:android.view.View):List<String> = when(root) {
+                    is android.view.ViewGroup -> (0 until root.childCount).flatMap { text(root.getChildAt(it)) }
+                    is android.widget.TextView -> listOf(root.text.toString())
+                    else -> emptyList()
+                }
+                val labels=text(page.window.decorView)
+                check(labels.containsAll(listOf("本地回答","我来说","听外部声音","耳机朗读","复制回答")))
+                page.finish()
+            }
             result.putString("stream", "\nCAPTURE_REGRESSION_PASS: same-name card isolation, memory-only live text, stale action rejection, unanchored lower OCR row, local reply options, normal chat, one-character contact, search rejection, hidden composer, sparse chat OCR-only recovery, manual stop\n")
             finish(Activity.RESULT_OK, result)
         } catch (t: Throwable) {
