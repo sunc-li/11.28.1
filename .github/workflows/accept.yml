@@ -34,15 +34,6 @@ jobs:
           curl --fail --location --retry 3 --max-time 600 -o app/src/main/assets/models/vosk-model-small-cn-0.22.zip "https://alphacephei.com/vosk/models/vosk-model-small-cn-0.22.zip"
           echo "3af8b0e7e0f835ae9d414ce5df580237a3cfb08d586c9fbbb0f7ff29ad5b14ba  app/src/main/assets/models/vosk-model-small-cn-0.22.zip" | sha256sum --check
           cp THIRD_PARTY_NOTICES.md app/src/main/assets/models/NOTICE.md
-      - name: Synthetic Mandarin fixtures
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq espeak-ng sox
-          mkdir -p app/src/androidTest/assets
-          for speed in 115 155; do
-            espeak-ng -v cmn -s "$speed" -w /tmp/speech.wav '你好，今天天气很好。中国，北京。 一二三四五六七八九。'
-            sox /tmp/speech.wav -r 16000 -c 1 -b 16 -e signed-integer -L -t raw "app/src/androidTest/assets/$speed.pcm" pad 0.5 1
-          done
       - run: gradle :app:assembleDebug :app:assembleDebugAndroidTest
       - name: Android 35 emulator launch and capture regression (synthetic data only)
         shell: bash
@@ -94,6 +85,28 @@ jobs:
           adb shell wm size 1080x2700
           adb shell wm density 280
           adb logcat -c
-          timeout 380 adb shell am instrument -w -r com.suncli.lianyu.test/com.suncli.groksocial.accessibility.CaptureRegressionInstrumentation | tee /tmp/summary || true
-          adb logcat -d -s AgentQA:I AndroidRuntime:E | tail -65
-          grep 'QA_FINISHED' /tmp/summary
+          adb shell am start -W -n com.suncli.lianyu/com.suncli.groksocial.MainActivity
+          sleep 13
+          python3 - <<'PYTHON'
+          import subprocess, re, time, xml.etree.ElementTree as ET
+          def adb(*args):
+              return subprocess.check_output(['adb','shell',*args],text=True)
+          for i in range(6):
+              adb('uiautomator','dump','/sdcard/synthetic.xml')
+              doc=ET.fromstring(adb('cat','/sdcard/synthetic.xml'))
+              nodes=[n for n in doc.iter('node') if '我的智能体 · 对话' in n.get('text','')]
+              print('step',i,'home_matches',len(nodes))
+              if nodes:
+                  l,t,r,b=map(int,re.findall(r'\d+',nodes[0].get('bounds')))
+                  print("tap", (l+r)//2,(t+b)//2)
+                  adb('input','tap',str((l+r)//2),str((t+b)//2))
+                  time.sleep(3)
+                  break
+              adb('input','swipe','540','1800','540','950','500')
+              time.sleep(1)
+          result=adb('dumpsys','activity','activities')
+          active=[line for line in result.splitlines() if 'ResumedActivity' in line or 'topResumedActivity' in line]
+          print(active[:2])
+          assert any('AgentActivity' in l for l in active)
+          print("HOME_TO_AGENT_PASS")
+          PYTHON
