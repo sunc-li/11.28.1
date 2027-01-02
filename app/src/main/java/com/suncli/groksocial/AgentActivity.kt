@@ -40,8 +40,11 @@ class AgentActivity : ComponentActivity() {
     private var busy=false
     private val recording=AtomicBoolean()
     private var tts:TextToSpeech?=null
+    private val audioAttrs=AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
+        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()
     private var ready=false
     private var foreground=false
+    private var snapshotUsed=false
     private var generation=0
 
     private fun label(s:String)=TextView(this).apply {
@@ -80,14 +83,14 @@ class AgentActivity : ComponentActivity() {
                     while(n<b.size){val r=it.read(b,n,b.size-n);if(r<=0)break;n+=r};n
                 }
                 require(size< b.size)
-                JSONObject(String(b,0,size,Charsets.UTF_8)).also { j->
-                    require(j.opt("version")==1 && j.optString("mode") in modes && fields.keys.all { j.opt(it) is String })
+                JSONObject(String(b,0,size,Charsets.UTF_8)).let { j->
+                    AgentPolicy.validate(j.opt("version"),j.opt("mode"),fields.keys.associateWith { j.opt(it) }) to j.getString("mode")
                 }
             } }.getOrNull()
             busy=false
             if(obj==null) toast("配置无效，请选择不超过128 KiB 的 V1 JSON")
             else if(foreground) confirm("替换智能体配置？","仅导入可信 JSON。将覆盖本模块记忆并清空本轮，不改关系档案。"){
-                applyProfile(fields.keys.associateWith { obj.getString(it) },obj.getString("mode"))
+                applyProfile(obj.first,obj.second)
             }
         }
     }
@@ -124,14 +127,17 @@ class AgentActivity : ComponentActivity() {
         intent.replaceExtras(Bundle())
         if(chat.isNotBlank()) {
             reference.text="请核对 "+person.ifBlank{"未知联系人"}+" 的快照，未确认前不使用。"
-            button("查看并使用本次聊天与播放转写"){
+            button("查看快照，确认后本机分析"){
+                if(snapshotUsed){toast("快照已用，请从目标聊天重新进入");return@button}
                 confirm("确认联系人与归属",person+"\n"+chat+"\n播放转写（来源未核实）："+audio.ifBlank{"未取得，可能被系统限制"}){
                     reset()
+                    snapshotUsed=true
                     quote=chat
                     heard=audio
                     reference.text="本次快照 · "+person+"\n"+chat.takeLast(140)+"\n"+heard.takeLast(80)
                     mode.setSelection(modes.indexOf("分析"))
                     input.setText("分析最新内容并建议如何回复")
+                    ask(false)
                 }
             }
         } else label("要结合聊天，在目标会话展开悬浮框并开启识别，点智能体。播放语音需先授权截图识别与录音，点「转写播放语音」后播放。仅支持允许捕获的来源，不接入实时通话。")
@@ -174,7 +180,8 @@ class AgentActivity : ComponentActivity() {
         tts=TextToSpeech(this){ result->
             if(result==TextToSpeech.SUCCESS) runCatching {
                 val voice=tts?.voices?.firstOrNull{it.locale.language=="zh" && !it.isNetworkConnectionRequired}
-                ready=voice!=null && tts?.setVoice(voice)==TextToSpeech.SUCCESS
+                ready=voice!=null && tts?.setVoice(voice)==TextToSpeech.SUCCESS &&
+                    tts?.setAudioAttributes(audioAttrs)==TextToSpeech.SUCCESS
             }
         }
     }
@@ -212,7 +219,7 @@ class AgentActivity : ComponentActivity() {
             busy=false
             input.isEnabled=true
             input.setText(draft)
-            if(id!=generation || !foreground) return@launch
+            if(id!=generation || !foreground){status.text="已停止收音";return@launch}
             val text=words.getOrNull().orEmpty()
             if(text.isBlank()) {
                 status.text=if(words.isFailure)"麦克风或离线语音模型不可用，请打字。" else "未听清，请重试或打字。"
@@ -231,9 +238,15 @@ class AgentActivity : ComponentActivity() {
     }
     private fun readAloud() {
         if(answer.text.isBlank()) return
-        val headset=getSystemService(AudioManager::class.java).getDevices(AudioManager.GET_DEVICES_OUTPUTS)
-            .any { it.type in setOf(AudioDeviceInfo.TYPE_WIRED_HEADPHONES,AudioDeviceInfo.TYPE_WIRED_HEADSET,
-                AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,AudioDeviceInfo.TYPE_USB_HEADSET,AudioDeviceInfo.TYPE_BLE_HEADSET) }
+        val manager=getSystemService(AudioManager::class.java)
+        val headset=runCatching {
+            val routes=if(android.os.Build.VERSION.SDK_INT>=33) manager.getAudioDevicesForAttributes(audioAttrs)
+                else manager.getDevices(AudioManager.GET_DEVICES_OUTPUTS).toList()
+            val types=setOf(AudioDeviceInfo.TYPE_WIRED_HEADPHONES,AudioDeviceInfo.TYPE_WIRED_HEADSET,
+                AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,AudioDeviceInfo.TYPE_USB_HEADSET,AudioDeviceInfo.TYPE_BLE_HEADSET)
+            if(android.os.Build.VERSION.SDK_INT>=33) routes.isNotEmpty() && routes.all { it.type in types }
+            else routes.any { it.type in types }
+        }.getOrDefault(false)
         if(!headset) {toast("未检测到耳机，已跳过朗读");return}
         if(!ready || tts?.speak(answer.text.take(3500).toString(),TextToSpeech.QUEUE_FLUSH,null,"agent")!=TextToSpeech.SUCCESS)
             toast("请安装并启用本机离线中文语音")
@@ -253,8 +266,9 @@ class AgentActivity : ComponentActivity() {
         val task=input.text.toString().trim()
         if(task.isEmpty()){toast("请输入问题");return}
         if(task.length>if(cloud)4000 else 350){toast("本轮过长，本地限350字，云端限4000字");return}
-        val prompt=AgentPolicy.prompt(mode.selectedItem.toString(),memory,quote+
-            if(heard.isBlank()) "" else "\n未知来源转写："+heard,turns,task,!cloud)
+        val material=if(heard.isBlank()) quote else
+            quote.takeLast(if(cloud) 3000 else 80)+"\n未知来源转写："+heard.takeLast(if(cloud) 800 else 55)
+        val prompt=AgentPolicy.prompt(mode.selectedItem.toString(),memory,material,turns,task,!cloud)
         fun runOnce(){
             busy=true;input.isEnabled=false;mode.isEnabled=false
             answer.text=""
@@ -285,9 +299,9 @@ class AgentActivity : ComponentActivity() {
             }
         }
         if(!cloud)runOnce()
-        else if(!livePrefs().getBoolean("deepseek_enabled",false) || !DeepSeekSettings.hasKey(this))
-            toast("请先在原设置中启用 DeepSeek 并配置密钥")
-        else confirm("仅本次授权 DeepSeek？","将联网提交下列文字，可能含记忆与第三方信息。确认已获同意，按服务商计费，尝试计入当日额度。不会上传原音频。\n\n"+prompt){runOnce()}
+        else if(!DeepSeekSettings.hasKey(this))
+            toast("请先在 DeepSeek 设置保存密钥，不必开启读屏云分析")
+        else confirm("仅本次授权 DeepSeek？","与原读屏开关独立。将联网提交下列文字，可能含记忆与第三方信息。确认已获同意，按服务商计费，尝试计入当日额度。不会上传原音频。\n\n"+prompt){runOnce()}
     }
     private fun remote(prompt:String):String {
         val key=requireNotNull(DeepSeekSettings.read(this))
@@ -295,7 +309,7 @@ class AgentActivity : ComponentActivity() {
         synchronized(db){
             val k="calls."+Cards.day()
             val used=db.getInt(k,0)
-            check(livePrefs().getBoolean("deepseek_enabled",false) && used<db.getInt("cap",10))
+            check(used<db.getInt("cap",10))
             check(db.edit().putInt(k,used+1).commit())
         }
         val c=URL("https://api.deepseek.com/chat/completions").openConnection() as HttpURLConnection
