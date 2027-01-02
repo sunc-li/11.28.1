@@ -204,13 +204,13 @@ class ScreenOcrService : Service() {
             val scanning = ScreenCaptureGate.historyPaused && ChatHistoryStore.active() != null
             if (!ScreenCaptureGate.canRead() || (ScreenCaptureGate.historyPaused && !scanning)) { image.close(); return@setOnImageAvailableListener }
             if (processing.get()) { image.close(); return@setOnImageAvailableListener }
-            val ticket=if(!scanning && getSystemService(android.app.KeyguardManager::class.java)?.isKeyguardLocked==false) OneShot.claim() else 0L
-            if ((ticket==0L && System.currentTimeMillis() - lastOcrAt < 900L) || !processing.compareAndSet(false, true)) { image.close(); return@setOnImageAvailableListener }
+            val ticket=if(!scanning && getSystemService(android.app.KeyguardManager::class.java)?.isKeyguardLocked==false) OneShot.claim() else null
+            if ((ticket==null && System.currentTimeMillis() - lastOcrAt < 900L) || !processing.compareAndSet(false, true)) { image.close(); return@setOnImageAvailableListener }
             lastOcrAt = System.currentTimeMillis()
-            val scope = if(ticket!=0L) CaptureScope("",-1,"","",(height*0.90).toInt()) else ScreenReaderService.currentOcrScope()
+            val scope = if(ticket!=null) CaptureScope("",-1,"","",ticket.target.bottom) else ScreenReaderService.currentOcrScope()
             if (scope == null) {
                 livePrefs().edit()
-                    .putString("ocr_state", "截图已授权，但尚未确认当前聊天页；请查看无障碍识别状态").apply()
+                    .putString("ocr_state", "截图已授权，自动范围未确认。请在聊天页点「确认聊天区」").apply()
                 image.close(); processing.set(false); return@setOnImageAvailableListener
             }
 
@@ -226,7 +226,15 @@ class ScreenOcrService : Service() {
                 val bitmap = Bitmap.createBitmap(padded, 0, 0, width, height)
                 if (bitmap !== padded) padded.recycle()
                 image.close()
-                if (ticket==0L && !scanning && (scope !== lastVisualScope || frameAt-lastVisualTime>=6000L) && !visualBusy.get()) {
+                if(ticket!=null){
+                    Handler(android.os.Looper.getMainLooper()).post {
+                        if(destroying || stoppedBySystem || !captureGeometryMatches){
+                            bitmap.recycle();processing.set(false)
+                        } else ScopedRead.process(ticket,bitmap,recognizer){processing.set(false)}
+                    }
+                    return@setOnImageAvailableListener
+                }
+                if (!scanning && (scope !== lastVisualScope || frameAt-lastVisualTime>=6000L) && !visualBusy.get()) {
                     val region = ScreenReaderService.currentImageRegion(scope)
                     if (region != null && region.left >= 0 && region.top >= 0 && region.right <= width && region.bottom <= height && region.width() >= 32 && region.height() >= 32 &&
                         visualBusy.compareAndSet(false,true)) {
@@ -296,11 +304,6 @@ class ScreenOcrService : Service() {
                                 }
                             }
                         val rows=bubbles.toList()
-                        if(ticket!=0L) {
-                            if(ScreenCaptureGate.allowsAnalysis() && getSystemService(android.app.KeyguardManager::class.java)?.isKeyguardLocked==false)
-                                OneShot.finish(ticket,rows.takeLast(24).map{it.text}.reversed())
-                            return@addOnSuccessListener
-                        }
                         if (scanning) ScreenReaderService.acceptHistoryOcr(scope, rows.takeLast(60), frameAt)
                         else {
                             val text = rows.takeLast(60).joinToString("\n") { "${it.sender}：${it.text}" }

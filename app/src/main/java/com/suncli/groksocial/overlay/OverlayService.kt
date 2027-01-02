@@ -26,6 +26,8 @@ import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.core.app.NotificationCompat
+import com.suncli.groksocial.accessibility.ChatFrame
+import com.suncli.groksocial.accessibility.CaptureTrace
 import com.suncli.groksocial.accessibility.ScreenReaderService
 import com.suncli.groksocial.accessibility.ScreenCaptureGate
 import com.suncli.groksocial.ai.ChatHistoryStore
@@ -380,30 +382,68 @@ class OverlayService : Service() {
         val liveActions=LinearLayout(this)
         liveActions.addView(voiceCoach,LinearLayout.LayoutParams(0,dp(38),1f))
         val once=Button(this).apply{
-            text="单次读屏";textSize=12f;setPadding(0,0,0,0)
+            text="确认聊天区";textSize=12f;setPadding(0,0,0,0)
             setOnClickListener{
-                if(!ScreenCaptureGate.allowsAnalysis() || !livePrefs().getBoolean("manual_screen_recognition",false)){
-                    Toast.makeText(this@OverlayService,"先开启聊天识别和系统截图授权",Toast.LENGTH_LONG).show()
+                val service=this@OverlayService
+                fun note(s:String)=Toast.makeText(service,s,Toast.LENGTH_LONG).show()
+                val original=ScreenReaderService.frameTarget()
+                if(original==null){
+                    note("需要开启聊天与截图识别，在全屏聊天窗口操作。前台不明确时不读取。")
                     return@setOnClickListener
                 }
-                dialog("只读取下一帧 · 不上传、不保存。请停留在本人聊天页。",listOf("读取当前屏幕")) {
-                    handler.postDelayed({
-                        if(panel==null || !ScreenCaptureGate.allowsAnalysis())return@postDelayed
-                        OneShot.request { lines->
-                            panel?.visibility=View.VISIBLE
-                            if(panel!=null && ScreenCaptureGate.allowsAnalysis() && getSystemService(android.app.KeyguardManager::class.java)?.isKeyguardLocked==false){
-                                if(lines.isEmpty()) Toast.makeText(this@OverlayService,"未读到文字，试试相册截图或粘贴",Toast.LENGTH_LONG).show()
-                                else dialog("选择对方发的那一句 · 最近在上",lines){n->
+                val areas=ChatFrame.Area.values()
+                val prompt=AlertDialog.Builder(service)
+                    .setTitle("仅此会话一次 · "+original.pkg)
+                    .setItems(arrayOf("我确认是聊天页 · 标题与双侧气泡核验","我确认中部 23%–69% 是聊天区","我确认下部 39%–78% 是聊天区","单次读屏 · 核验后选择一句")){_,i->
+                        if(panel==null || !ScreenCaptureGate.allowsAnalysis())return@setItems
+                        handler.postDelayed({
+                            if(panel==null)return@postDelayed
+                            val current=ScreenReaderService.frameTarget()
+                            if(original!=current) {
+                                panel?.visibility=View.VISIBLE
+                                CaptureTrace.frame="changed-before"
+                                note("当前窗口已变化或无法核验，请停留在同一聊天页再试")
+                                return@postDelayed
+                            }
+                            OneShot.request(original,areas.getOrElse(i){ChatFrame.Area.AUTO}){ result->
+                                panel?.visibility=View.VISIBLE
+                                if(panel==null)return@request
+                                if(result.rows.isEmpty()){
+                                    note(when(result.reason){
+                                        "no-title"->"未找到标题。确认是聊天后可手选中部或下部区域。"
+                                        "search-or-sensitive"->"疑似搜索、通讯录或敏感页面，不读取。"
+                                        "timeout","blank"->"没有可读截图，请检查整屏授权。受保护页面无法读取。"
+                                        "changed","changed-or-size"->"窗口或内容已变化，请停留在原聊天并重新确认。"
+                                        else->"无法核实聊天气泡，请显示双方消息，收起键盘重试。"
+                                    })
+                                } else if(ScreenReaderService.frameTarget()==original){
+                                    if(i==3){
+                                        val rows=result.rows.asReversed()
+                                        dialog("选一句，确认对方发送后练习",rows){index->
+                                            handler.postDelayed({
+                                                if(ScreenReaderService.frameTarget()!=original)return@postDelayed
+                                                setCollapsed(true)
+                                                startActivity(Intent(service,StudioActivity::class.java)
+                                                    .putExtra("single",rows[index].substringAfter("：").take(500))
+                                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                                            },300)
+                                        }
+                                        return@request
+                                    }
                                     setCollapsed(true)
-                                    startActivity(Intent(this@OverlayService,StudioActivity::class.java)
-                                        .putExtra("single",lines[n].take(500)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                                    startActivity(Intent(service,com.suncli.groksocial.AgentActivity::class.java)
+                                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_MULTIPLE_TASK)
+                                        .putExtra("snapshot",result.rows.joinToString("\n").takeLast(3000))
+                                        .putExtra("person","本次手动选择 · 逐条核对归属"))
                                 }
                             }
-                        }
-                        panel?.visibility=View.INVISIBLE
-                        handler.postDelayed({panel?.visibility=View.VISIBLE},500L)
-                    },220L)
-                }
+                            // Hide after arming; this invalidation supplies a fresh frame even on a static page.
+                            panel?.visibility=View.INVISIBLE
+                        },320L)
+                    }.setNegativeButton("取消",null).create()
+                prompt.window?.setType(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY)
+                prompt.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)
+                runCatching{prompt.show()}.onFailure{note("无法显示确认框，请检查悬浮窗权限")}
             }
         }
         liveActions.addView(once,LinearLayout.LayoutParams(0,dp(38),1f))
@@ -611,6 +651,7 @@ class OverlayService : Service() {
         panel = root
         try {
             windowManager?.addView(root, lp)
+            root.post { if(panel===root) CaptureTrace.panelId=runCatching{root.createAccessibilityNodeInfo().windowId}.getOrDefault(-1) }
             livePrefs().edit().putString("overlay_state", "running").apply()
             // An explicit projection grant may precede overlay creation.
             if (ScreenCaptureGate.enabled) {
@@ -791,6 +832,7 @@ class OverlayService : Service() {
     }
 
     override fun onDestroy() {
+        CaptureTrace.panelId=-1
         OneShot.stop()
         handler.removeCallbacks(refresh)
         ScreenCaptureGate.disable()

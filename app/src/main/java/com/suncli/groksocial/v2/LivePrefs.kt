@@ -94,6 +94,8 @@ object Cards {
             "截图授权 "+p.getBoolean("manual_screen_recognition",false)+" · 键盘 "+p.getBoolean("keyboard_visible",false),
             "分析代次 "+p.getInt("generation",0)+" · 本机首答 "+p.getLong("firstMs",0L)+" ms",
             "会话绑定 "+bound.isNotEmpty()+" · 云端开关 "+p.getBoolean("deepseek_enabled",false),
+            com.suncli.groksocial.accessibility.CaptureTrace.summary(),
+            "OCR 授权="+p.getBoolean("manual_screen_recognition",false)+" · 允许分析="+com.suncli.groksocial.accessibility.ScreenCaptureGate.allowsAnalysis()+" · 已绑定范围="+(com.suncli.groksocial.accessibility.ScreenReaderService.currentOcrScope()!=null),
             "最近状态 "+p.getString("analysis_state","空闲")).joinToString("\n")
     }
 }
