@@ -405,9 +405,23 @@ class OverlayService : Service() {
                                 note("当前窗口已变化或无法核验，请停留在同一聊天页再试")
                                 return@postDelayed
                             }
+                            val view=panel ?: return@postDelayed
+                            val normal=params ?: return@postDelayed
+                            val wm=windowManager ?: return@postDelayed
+                            // INVISIBLE can leave a large rootless accessibility window. Collapse
+                            // our own secure surface instead; unknown panels still block the read.
+                            val tiny=WindowManager.LayoutParams().apply {
+                                copyFrom(normal)
+                                width=1
+                                height=1
+                                flags=flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+                            }
                             OneShot.request(original,areas.getOrElse(i){ChatFrame.Area.AUTO}){ result->
-                                panel?.visibility=View.VISIBLE
-                                if(panel==null)return@request
+                                if(panel!==view)return@request
+                                if(runCatching{wm.updateViewLayout(view,normal)}.isFailure){
+                                    note("悬浮窗已失效，请重新打开")
+                                    return@request
+                                }
                                 if(result.rows.isEmpty()){
                                     note(when(result.reason){
                                         "no-title"->"未找到标题。确认是聊天后可手选中部或下部区域。"
@@ -438,7 +452,10 @@ class OverlayService : Service() {
                                 }
                             }
                             // Hide after arming; this invalidation supplies a fresh frame even on a static page.
-                            panel?.visibility=View.INVISIBLE
+                            if(runCatching{wm.updateViewLayout(view,tiny)}.isFailure){
+                                OneShot.stop()
+                                note("无法收起悬浮窗，已取消读取")
+                            }
                         },320L)
                     }.setNegativeButton("取消",null).create()
                 prompt.window?.setType(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY)

@@ -86,13 +86,6 @@ object FrameReadAcceptance {
                 val side=MessageAttribution.classify(box.left,box.right,w).sender
                 android.util.Log.i("FrameQA","fixture width=$w $box $side [${line.text}]")
             }
-            if(w<540)for(scale in listOf(2,3,4)){
-                val larger=Bitmap.createScaledBitmap(pixels,w*scale,h*scale,true)
-                val trial=com.google.android.gms.tasks.Tasks.await(
-                    ocr.process(com.google.mlkit.vision.common.InputImage.fromBitmap(larger,0)),15,TimeUnit.SECONDS)
-                android.util.Log.i("FrameQA","fixture scale=$scale "+trial.text.replace("\n","|"))
-                larger.recycle()
-            }
             if(pixels!==frame)pixels.recycle()
             val q=LinkedBlockingQueue<ChatFrame.Result>()
             runner.runOnMainSync {
