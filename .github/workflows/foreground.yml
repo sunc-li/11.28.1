@@ -91,6 +91,10 @@ jobs:
             sleep 2
           done
           if [[ "$boot" != "1" ]]; then tail -60 "$RUNNER_TEMP/grok-emulator.log"; exit 1; fi
+          adb shell svc power stayon true
+          adb shell settings put system screen_off_timeout 1800000
+          adb shell input keyevent KEYCODE_WAKEUP
+          adb shell wm dismiss-keyguard
           adb shell input keyevent 82
           adb shell getprop ro.build.version.release
           adb install -r app/build/outputs/apk/debug/app-x86_64-debug.apk
@@ -140,6 +144,8 @@ jobs:
           adb shell settings put secure accessibility_enabled 1
           adb shell settings get secure enabled_accessibility_services
           adb shell dumpsys accessibility | grep -E "GrokSocial|groksocial|Bound services|Enabled services|Binding services" || true
+          adb shell dumpsys power | grep 'mWakefulness=' || true
+          adb shell dumpsys window | grep 'mCurrentFocus=' || true
           wait "$TEST_PID" || true
           cat "$FIX/capture-result.log"
           adb shell dumpsys accessibility | grep -E "GrokSocial|groksocial|Bound services|Enabled services|Binding services" || true
@@ -160,6 +166,8 @@ jobs:
           adb shell cmd connectivity airplane-mode enable
           adb shell svc wifi disable
           adb shell svc data disable
+          adb shell input keyevent KEYCODE_WAKEUP
+          adb shell wm dismiss-keyguard
           adb logcat -c
           timeout 320 adb shell am instrument -w -r -e synthetic_voice yes com.suncli.lianyu.test/com.suncli.groksocial.accessibility.CaptureRegressionInstrumentation | tee /tmp/voice-result || true
           adb logcat -d -s VoiceQA:I AndroidRuntime:E | tail -70
