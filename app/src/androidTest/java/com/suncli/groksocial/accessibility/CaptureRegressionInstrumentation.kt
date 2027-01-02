@@ -127,6 +127,15 @@ class CaptureRegressionInstrumentation : Instrumentation() {
                 prefs.getString("latest_text","").orEmpty().endsWith("对方：晚饭想吃清汤面") &&
                     prefs.getInt("ocr_message_candidates",0) == 1
             }
+            context.startActivity(Intent().setComponent(ComponentName("com.tencent.mm","com.tencent.mm.FixtureActivity"))
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                .putExtra("emptyTree",true))
+            SystemClock.sleep(1500)
+            ScreenReaderService.requestCapture()
+            await("empty fixture was not rejected by automatic gate: "+CaptureTrace.summary()){
+                CaptureTrace.page=="no-conversation-title" && ScreenReaderService.currentOcrScope()==null
+            }
+            FrameReadAcceptance.run(this)
             prefs.edit().putBoolean("manual_screen_recognition",false).apply()
             ScreenCaptureGate.disable()
             ScreenReaderService.requestCapture()

@@ -22,6 +22,12 @@ public class FixtureActivity extends Activity {
     private void render(Intent intent) {
         LinearLayout page = new LinearLayout(this); page.setOrientation(LinearLayout.VERTICAL);
         page.setBackgroundColor(Color.WHITE);
+        if(intent.getBooleanExtra("emptyTree",false)){
+            page.setImportantForAccessibility(android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+            page.addView(new android.view.View(this));
+            setContentView(page);
+            return;
+        }
         if(intent.getBooleanExtra("search", false)){
             EditText search = new EditText(this); search.setHint("搜索");
             page.addView(search,new LinearLayout.LayoutParams(-1,dp(54)));

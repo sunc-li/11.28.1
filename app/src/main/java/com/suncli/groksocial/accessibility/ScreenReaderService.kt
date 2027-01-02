@@ -16,6 +16,7 @@ import android.view.accessibility.AccessibilityWindowInfo
 import android.view.accessibility.AccessibilityNodeInfo
 import com.suncli.groksocial.ai.DeepSeekClient
 import android.util.Log
+import android.provider.Settings
 import com.suncli.groksocial.ai.LocalAiEngine
 import com.suncli.groksocial.ai.LocalModelRuntime
 import com.suncli.groksocial.ai.ChatHistoryCore
@@ -133,6 +134,15 @@ class ScreenReaderService : AccessibilityService() {
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null) return
+        if(event.packageName?.toString()!=packageName && (event.eventType==AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ||
+            event.eventType==AccessibilityEvent.TYPE_VIEW_SCROLLED ||
+            (event.eventType==AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED && event.windowId==front?.id))) revision++
+        if(event.eventType==AccessibilityEvent.TYPE_WINDOWS_CHANGED || event.eventType==AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED){
+            val prior=front
+            if(ScreenCaptureGate.canRead())safeCaptureActiveWindow()
+            if(prior!=null && (front?.id!=prior.id || front?.pkg!=prior.pkg))revision++
+            return
+        }
         if(event.eventType==AccessibilityEvent.TYPE_VIEW_SCROLLED && event.packageName?.toString()!=packageName && !ScreenCaptureGate.historyPaused && ScreenCaptureGate.allowsAnalysis() && event.fromIndex>=0 && event.toIndex>=0 && event.itemCount>0 && event.toIndex<event.itemCount-1 && event.packageName?.toString()==lastSourcePackage){
             ScreenCaptureGate.pauseForHistory()
             clearCapture(livePrefs(),"正在浏览旧消息，回到底部后点恢复")
@@ -150,7 +160,7 @@ class ScreenReaderService : AccessibilityService() {
         try {
             captureActiveWindow(eventPackage)
         } catch (error: Exception) {
-            Log.e("GrokSocial", "Accessibility capture failed", error)
+            Log.e("GrokSocial", "Accessibility capture failed: "+error.javaClass.simpleName)
             clearCapture(livePrefs(), "读取异常，已清除旧会话")
             livePrefs().edit()
                 .putBoolean("compose_active", false)
@@ -188,29 +198,89 @@ class ScreenReaderService : AccessibilityService() {
             .putLong("compose_active_at", 0L).putString("capture_state", reason).apply()
     }
 
-    /** On ColorOS the input method/overlay can be reported as active. Never read a background chat. */
+    private var revision=0L
+    private var front:FrameTarget?=null
+
+    /** Inspect window metadata first. Do not traverse another application's nodes. */
     private fun foregroundChatRoot(): AccessibilityNodeInfo? {
-        val active = rootInActiveWindow
-        val activePackage = active?.packageName?.toString().orEmpty()
-        val visibleWindows = runCatching { windows }.getOrDefault(emptyList())
-        val topApp = visibleWindows.filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
-            .maxByOrNull { it.layer }
-        val topRoot = runCatching { topApp?.root }.getOrNull()
-        if (active != null && isSupportedChatApp(activePackage)) {
-            if (topApp != null && topApp.id != active.windowId) return topRoot
-            return active
+        front=null
+        val active=runCatching { rootInActiveWindow }.getOrNull()
+        val aw=active?.windowId
+        val ap=active?.packageName?.toString().orEmpty()
+        val metrics=realDisplayMetrics()
+        val w=metrics.widthPixels
+        val h=metrics.heightPixels
+        val list=runCatching { windows.orEmpty() }.getOrDefault(emptyList())
+            .filter { android.os.Build.VERSION.SDK_INT<30 || it.displayId==android.view.Display.DEFAULT_DISPLAY }
+            .sortedByDescending{it.layer}
+        fun bounds(win:AccessibilityWindowInfo)=Rect().also { win.getBoundsInScreen(it) }
+        val apps=list.filter{it.type==AccessibilityWindowInfo.TYPE_APPLICATION &&
+            !(CaptureTrace.panelId>=0 && it.id==CaptureTrace.panelId && !it.isFocused &&
+                runCatching{it.root?.packageName?.toString()}.getOrNull()==packageName)}
+        val top=apps.firstOrNull()
+        val activeWindow=list.firstOrNull{it.id==aw}
+        val ime=list.filter{it.type==AccessibilityWindowInfo.TYPE_INPUT_METHOD}
+        val imeY=ime.map{bounds(it)}.filter{it.height()>0 && it.width()>0 && it.top in 1 until h}
+            .minOfOrNull{it.top}
+        CaptureTrace.keyboard=ime.isNotEmpty()
+        if(livePrefs().getBoolean("keyboard_visible",false)!=ime.isNotEmpty())
+            livePrefs().edit().putBoolean("keyboard_visible",ime.isNotEmpty()).apply()
+        val rect=top?.let{bounds(it)} ?: Rect()
+        val tr=runCatching {top?.root}.getOrNull()?.takeIf{it.windowId==top?.id}
+        val tp=tr?.packageName?.toString().orEmpty()
+        val owner=when {
+            active==null -> ForegroundPolicy.Active.NONE
+            top!=null && aw==top.id -> ForegroundPolicy.Active.SAME
+            activeWindow?.type==AccessibilityWindowInfo.TYPE_INPUT_METHOD -> ForegroundPolicy.Active.IME
+            ap==packageName && (activeWindow?.type!=AccessibilityWindowInfo.TYPE_APPLICATION ||
+                (aw==CaptureTrace.panelId && CaptureTrace.panelId>=0)) &&
+                activeWindow?.isFocused!=true -> ForegroundPolicy.Active.OWN_OVERLAY
+            ap=="com.android.systemui" && activeWindow?.type==AccessibilityWindowInfo.TYPE_SYSTEM &&
+                !activeWindow.isFocused && bounds(activeWindow).height()<h/8 -> ForegroundPolicy.Active.SYSTEM_BAR
+            else -> ForegroundPolicy.Active.CONFLICT
         }
-        // ColorOS IMEs do not necessarily have "keyboard" or "inputmethod" in their package.
-        val imeOwnsFocus = visibleWindows.any {
-            it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD &&
-                (it.id == active?.windowId || it.isActive || (active == null && it.isFocused))
+        val blocked=list.takeWhile{it.id!=top?.id}.any { win ->
+            val b=bounds(win)
+            win.type!=AccessibilityWindowInfo.TYPE_INPUT_METHOD &&
+                (win.isFocused || (b.height()>h/6 && b.width()>w/3 &&
+                    runCatching{win.root?.packageName?.toString()}.getOrNull()!=packageName))
         }
-        val transient = (active == null && (topApp?.isActive == true || topApp?.isFocused == true || imeOwnsFocus)) ||
-            activePackage == packageName || (active != null && visibleWindows.any { it.id == active.windowId && it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD }) ||
-            activePackage.contains("inputmethod", true) || activePackage.contains("keyboard", true)
-        return if (transient) topRoot ?: active else active
+        val bottom=minOf(rect.bottom,h,imeY ?: h)
+        val fits=rect.left<=w/12 && rect.right>=w*11/12 && rect.top in 0..h/8 &&
+            bottom-rect.top>=h/3 && top?.isInPictureInPictureMode!=true
+        val conflict=owner==ForegroundPolicy.Active.SAME && tp.isNotBlank() && ap.isNotBlank() && tp!=ap
+        val code=ForegroundPolicy.decide(ForegroundPolicy.Evidence(apps.size,fits,top?.isFocused==true,
+            top?.isActive==true,owner,tp.isNotBlank(),ap.isNotBlank(),blocked,conflict))
+        val root=when(code){"active"->active;"top"->tr;else->null}
+        val pkg=root?.packageName?.toString().orEmpty()
+        val kind=when{
+            tp==packageName->"self"
+            tp.isBlank()->"empty"
+            ChatAppAdapter.resolve(tp)!=null->"adapter"
+            else->"other"
+        }
+        val trace="A=$owner T=$kind F=${top?.isFocused==true} L=${top?.layer ?: -1} apps=${apps.size} ime=${ime.size} result=$code"
+        CaptureTrace.record(trace,tp!=packageName && ap!=packageName || ChatAppAdapter.resolve(tp)!=null)
+        if(top==null || root==null || !ForegroundPolicy.permitted(pkg,packageName,true))return null
+        val b=Rect().also{root.getBoundsInScreen(it)}
+        if(!Rect.intersects(b,rect)) {CaptureTrace.record("$trace root-invisible",true);return null}
+        if(top.isFocused && (ime.isEmpty() || imeY!=null) && rect.left>=-w/30 && rect.right<=w+w/30)
+            front=FrameTarget(pkg,top.id,w,h,bottom,revision)
+        return root
     }
 
+    private fun targetForFrame():FrameTarget? {
+        if(destroyed || !ScreenCaptureGate.allowsAnalysis() ||
+            !livePrefs().getBoolean("manual_screen_recognition",false) ||
+            getSystemService(KeyguardManager::class.java)?.isKeyguardLocked!=false ||
+            getSystemService(android.os.PowerManager::class.java)?.isInteractive!=true)return null
+        foregroundChatRoot() ?: return null
+        val target=front ?: return null
+        if(target.pkg=="com.tencent.mm" && CaptureTrace.page=="search-page")return null
+        if(target.pkg==Settings.Secure.getString(contentResolver,Settings.Secure.DEFAULT_INPUT_METHOD)?.substringBefore('/'))return null
+        if(target.pkg.startsWith("com.android.") || target.pkg.contains("launcher",true))return null
+        return target
+    }
     /** Polling is intentional: some chat apps update their tree without a useful event. */
     private fun captureActiveWindow(eventPackage: String = "") {
         val prefs = livePrefs()
@@ -220,12 +290,13 @@ class ScreenReaderService : AccessibilityService() {
             return
         }
         if (getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == true) {
+            revision++;front=null;CaptureTrace.current="locked"
             clearCapture(prefs, "屏幕已锁定；解锁后自动恢复聊天文字读取")
             return
         }
         val root = foregroundChatRoot()
         if (root == null) {
-            clearCapture(prefs, "无障碍已连接，但没有可读的应用窗口；请检查系统无障碍与当前聊天页")
+            clearCapture(prefs, "前台证据不足，暂停识别 · ${CaptureTrace.current}")
             return
         }
         val sourcePackage = root.packageName?.toString().orEmpty()
@@ -239,34 +310,10 @@ class ScreenReaderService : AccessibilityService() {
 
         // Only capture the explicitly supported chat apps. Do not collect unrelated screens.
         if (ChatAppAdapter.resolve(sourcePackage) == null) {
-            if(Cards.session.isNotEmpty())clearCapture(prefs,"已退出聊天页面")
-            Cards.switchTo("")
-            ChatHistoryStore.stop()
-            ocrScope = null
-            if (sourcePackage != lastSourcePackage) {
-                lastSourcePackage = sourcePackage
-                lastSnapshot = ""
-                lastDraft = ""
-                lastFocusState = false
-                lastComposeActive = false
-                analysisGeneration++
-                idleGeneration++
-                analysisJob?.cancel()
-                idleJob?.cancel()
-                mainHandler.removeCallbacks(idleCheck)
-                prefs.edit()
-                    .putString("latest_text", "")
-                    .putString("latest_analysis", "")
-                    .putString("contact_display_name", "")
-                    .putString("last_incoming_message", "")
-                    .putString("source_package", sourcePackage)
-                    .putBoolean("compose_active", false)
-                    .putString("capture_state", "当前应用暂未适配：仅读取已支持的聊天应用")
-                    .apply()
-            }
+            CaptureTrace.page="manual-only"
+            clearCapture(prefs,"其他应用 · 仅在当前会话点「确认聊天区」单次授权")
             return
         }
-
         if (sourcePackage != lastSourcePackage) {
             ChatHistoryStore.active()?.let { if (it.source != sourcePackage) ChatHistoryStore.stop() }
             ocrScope = null
@@ -294,11 +341,17 @@ class ScreenReaderService : AccessibilityService() {
             mainHandler.removeCallbacks(idleCheck)
         }
 
-        val weChat = if (sourcePackage == "com.tencent.mm") inspectWeChatWindow(root) else null
+        val inspection=inspectWeChatWindow(root)
+        CaptureTrace.page=inspection.decision.reason
+        if(inspection.decision.reason=="search-page"){
+            clearCapture(prefs,"搜索页面，不读取消息")
+            return
+        }
+        val weChat = if (sourcePackage == "com.tencent.mm") inspection else null
         if (weChat != null) {
             prefs.edit().putString("wechat_window_state", weChat.diagnostics).apply()
             if (!weChat.decision.isConversation && !(weChat.ocrOnly && prefs.getBoolean("manual_screen_recognition",false) && ScreenCaptureGate.allowsAnalysis())) {
-                clearCapture(prefs, "微信当前页未确认是聊天会话（${weChat.diagnostics}）")
+                clearCapture(prefs, "微信会话未确认，请点「确认聊天区」（${weChat.diagnostics}）")
                 return
             }
         }
@@ -883,6 +936,7 @@ class ScreenReaderService : AccessibilityService() {
             WeChatChatWindowDetector.permitsScopedOcrFallback(signals) && fallbackTop != null
         val confirmedTop = if (decision.isConversation) (composerTop ?: fallbackTop)
             else if (ocrOnly) fallbackTop else null
+        CaptureTrace.nodes=visited
         val diagnostics = "${decision.reason}；输入节点 ${editableCount}，工具栏 ${toolbar.size}，标题 ${if (hasConversationTitle) 1 else 0}，键盘 ${if (keyboardVisible) 1 else 0}"
         return WeChatWindowInspection(decision, confirmedTop, diagnostics, ocrOnly)
     }
@@ -1042,6 +1096,8 @@ class ScreenReaderService : AccessibilityService() {
             s.safeCaptureActiveWindow()
             return epoch==Cards.epoch && expected==s.livePrefs().getString("latest_text","") && ScreenCaptureGate.allowsAnalysis()
         }
+        fun frameTarget():FrameTarget? = runCatching { activeInstance?.targetForFrame() }.getOrNull()
+        fun safeFrameText(text:String):Boolean=activeInstance?.let{!it.looksSensitive(text) && !it.isAssistantOverlayText(text)}==true
         fun isConnected(): Boolean = activeInstance?.destroyed == false
         fun currentOcrScope(): CaptureScope? = activeInstance?.ocrScope
         fun currentImageRegion(scope: CaptureScope): Rect? = activeInstance?.let { if (it.ocrScope === scope && ScreenCaptureGate.allowsAnalysis()) it.activeImageRegion?.let(::Rect) else null }

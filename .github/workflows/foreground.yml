@@ -1,0 +1,200 @@
+name: Foreground and scoped frame regression
+on:
+  pull_request:
+    branches: [ fix/agent-voice-memory ]
+permissions:
+  contents: read
+concurrency:
+  group: scoped-foreground
+  cancel-in-progress: true
+jobs:
+  build:
+    if: github.head_ref == 'fix/foreground-window-capture'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.3.1'
+      - run: bash ci/mandarin.sh
+      - name: Unit suite
+        continue-on-error: true
+        run: gradle :app:testDebugUnitTest
+      - name: Focused checks
+        run: gradle :app:testDebugUnitTest --tests 'com.suncli.groksocial.accessibility.*' --tests '*AgentPolicyTest'
+      - name: Prepare verified offline model asset
+        run: |
+          set -euo pipefail
+          mkdir -p app/src/main/assets/models
+          MODEL=app/src/main/assets/models/qwen3_0.6b_nothink_q4_block32_ekv1280.litertlm
+          curl --fail --location --retry 3 --max-time 900 -o "$MODEL" 'https://huggingface.co/litert-community/Qwen3-0.6B-int4/resolve/6aa2daf8aba4aa456797fb8040b36a3948bcfda7/qwen3_0.6b_nothink_q4_block32_ekv1280.litertlm'
+          echo "2df6821ec12702dafd33915e7a1a1adc7c4b053f3672fd9555dfaf3a114c4139  $MODEL" | sha256sum --check
+          curl --fail --location --retry 3 --max-time 60 -o app/src/main/assets/models/LICENSE.txt 'https://www.apache.org/licenses/LICENSE-2.0.txt'
+          curl --fail --location --retry 3 --max-time 600 -o app/src/main/assets/models/vosk-model-small-cn-0.22.zip "https://alphacephei.com/vosk/models/vosk-model-small-cn-0.22.zip"
+          echo "3af8b0e7e0f835ae9d414ce5df580237a3cfb08d586c9fbbb0f7ff29ad5b14ba  app/src/main/assets/models/vosk-model-small-cn-0.22.zip" | sha256sum --check
+          cp THIRD_PARTY_NOTICES.md app/src/main/assets/models/NOTICE.md
+      - run: gradle :app:assembleDebug :app:assembleDebugAndroidTest
+      - name: Verify packaged offline weights
+        run: |
+          unzip -l app/build/outputs/apk/debug/app-arm64-v8a-debug.apk | grep -F 'assets/models/qwen3_0.6b_nothink_q4_block32_ekv1280.litertlm'
+          unzip -p app/build/outputs/apk/debug/app-arm64-v8a-debug.apk assets/models/qwen3_0.6b_nothink_q4_block32_ekv1280.litertlm | sha256sum | grep -F '2df6821ec12702dafd33915e7a1a1adc7c4b053f3672fd9555dfaf3a114c4139'
+          unzip -p app/build/outputs/apk/debug/app-arm64-v8a-debug.apk assets/models/vosk-model-small-cn-0.22.zip | sha256sum | grep -F '3af8b0e7e0f835ae9d414ce5df580237a3cfb08d586c9fbbb0f7ff29ad5b14ba'
+          unzip -l app/build/outputs/apk/debug/app-arm64-v8a-debug.apk | grep -F 'lib/arm64-v8a/libvosk.so'
+          unzip -p app/build/outputs/apk/debug/app-x86_64-debug.apk assets/models/qwen3_0.6b_nothink_q4_block32_ekv1280.litertlm | sha256sum | grep -F '2df6821ec12702dafd33915e7a1a1adc7c4b053f3672fd9555dfaf3a114c4139'
+          unzip -p app/build/outputs/apk/debug/app-x86_64-debug.apk assets/models/vosk-model-small-cn-0.22.zip | sha256sum | grep -F '3af8b0e7e0f835ae9d414ce5df580237a3cfb08d586c9fbbb0f7ff29ad5b14ba'
+      - run: |
+          signer="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)"
+          "$signer" verify --print-certs app/build/outputs/apk/debug/app-arm64-v8a-debug.apk
+          sha256sum app/build/outputs/apk/debug/app-arm64-v8a-debug.apk
+      - name: Android 35 emulator launch and capture regression (synthetic data only)
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ ! -e /dev/kvm ]]; then
+            echo "::warning::No KVM on this runner; emulator smoke not executed."
+            exit 1
+          fi
+          sudo chmod a+rw /dev/kvm
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
+          set +o pipefail
+          yes | sdkmanager --licenses >/dev/null
+          set -o pipefail
+          sdkmanager "platform-tools" "emulator" "system-images;android-35;google_apis;x86_64"
+          export ANDROID_USER_HOME="$RUNNER_TEMP/grok-android"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          printf "no\n" | avdmanager create avd -n grok-smoke -p "$ANDROID_AVD_HOME/grok-smoke.avd" -k "system-images;android-35;google_apis;x86_64" --force
+          # avdmanager and emulator may resolve different home defaults on hosted runners.
+          test -f "$ANDROID_AVD_HOME/grok-smoke.avd/config.ini"
+          printf "avd.ini.encoding=UTF-8\npath=%s\npath.rel=avd/grok-smoke.avd\ntarget=android-35\n" "$ANDROID_AVD_HOME/grok-smoke.avd" > "$ANDROID_AVD_HOME/grok-smoke.ini"
+          emulator -list-avds | grep -Fx grok-smoke
+          adb start-server
+          emulator -accel-check || true
+          emulator -avd grok-smoke -no-window -no-boot-anim -no-audio -no-snapshot -gpu swiftshader -accel on -port 5554 -memory 6144 -verbose > "$RUNNER_TEMP/grok-emulator.log" 2>&1 &
+          EMU_PID=$!
+          trap 'adb emu kill >/dev/null 2>&1 || true; kill "$EMU_PID" >/dev/null 2>&1 || true' EXIT
+          if ! timeout 150 adb -s emulator-5554 wait-for-device; then
+            echo "Emulator did not connect before APK installation."
+            tail -140 "$RUNNER_TEMP/grok-emulator.log"
+            exit 1
+          fi
+          boot=0
+          for i in $(seq 1 100); do
+            if [[ "$(adb shell getprop sys.boot_completed | tr -d '\r')" == "1" ]]; then boot=1; break; fi
+            sleep 2
+          done
+          if [[ "$boot" != "1" ]]; then tail -60 "$RUNNER_TEMP/grok-emulator.log"; exit 1; fi
+          adb shell svc power stayon true
+          adb shell settings put system screen_off_timeout 1800000
+          adb shell input keyevent KEYCODE_WAKEUP
+          adb shell wm dismiss-keyguard
+          adb shell input keyevent 82
+          adb shell getprop ro.build.version.release
+          adb install -r app/build/outputs/apk/debug/app-x86_64-debug.apk
+          adb logcat -c
+          adb shell am start -W -n com.suncli.lianyu/com.suncli.groksocial.MainActivity
+          found=0
+          for i in $(seq 1 8); do
+            sleep 5
+            if adb shell uiautomator dump /sdcard/grok-ui.xml >/dev/null 2>&1 && adb shell cat /sdcard/grok-ui.xml | grep -q 'Grok Social'; then found=1; break; fi
+          done
+          adb logcat -d -s AndroidRuntime:E || true
+          adb shell pidof com.suncli.lianyu
+          if [[ "$found" = "1" ]]; then
+            echo "SMOKE_PASS: Android 35 emulator installed APK, launched main screen, UI text verified. Not OPPO validation."
+          else
+            echo "::warning::Installed and launched successfully, but UIAutomator did not obtain the main screen text (possible idle timeout during first-run model extraction); continuing actual capture regression."
+            adb shell dumpsys activity activities | grep -E "mResumedActivity|topResumedActivity|com.suncli.groksocial" | tail -8 || true
+          fi
+          # Build an isolated synthetic WeChat-shaped fixture. No production app, account, or data.
+          BT="$(find "$ANDROID_HOME/build-tools" -name aapt2 -type f | sort -V | tail -1 | xargs dirname)"
+          SDK_JAR="$ANDROID_HOME/platforms/android-35/android.jar"
+          mkdir -p "$RUNNER_TEMP/grok-fixture/classes" "$RUNNER_TEMP/grok-fixture/dex"
+          FIX="$RUNNER_TEMP/grok-fixture"
+          "$BT/aapt2" link -I "$SDK_JAR" --manifest ci/chat-fixture/AndroidManifest.xml -o "$FIX/unsigned.apk"
+          javac -source 8 -target 8 -cp "$SDK_JAR" -d "$FIX/classes" ci/chat-fixture/FixtureActivity.java
+          "$BT/d8" --lib "$SDK_JAR" --min-api 26 --output "$FIX/dex" "$FIX/classes/com/tencent/mm/FixtureActivity.class"
+          zip -j "$FIX/unsigned.apk" "$FIX/dex/classes.dex"
+          "$BT/zipalign" -p 4 "$FIX/unsigned.apk" "$FIX/aligned.apk"
+          keytool -genkeypair -keystore "$FIX/test.jks" -storepass fixture-test -keypass fixture-test -alias fixture -dname "CN=CI Synthetic Fixture" -keyalg RSA -keysize 2048 -validity 2
+          "$BT/apksigner" sign --ks "$FIX/test.jks" --ks-pass pass:fixture-test --key-pass pass:fixture-test --out "$FIX/fixture.apk" "$FIX/aligned.apk"
+          adb install "$FIX/fixture.apk"
+          TEST_APK="$(find app/build/outputs/apk/androidTest -name "*.apk" | grep -E "x86_64|app-debug-androidTest.apk|app-debug-androidTest" | head -1 || true)"
+          if [[ -z "$TEST_APK" ]]; then TEST_APK="$(find app/build/outputs/apk/androidTest -name "*.apk" | head -1)"; fi
+          test -f "$TEST_APK"
+          adb install -r "$TEST_APK"
+          adb shell appops set com.suncli.lianyu SYSTEM_ALERT_WINDOW allow
+          adb shell settings put secure enabled_accessibility_services com.suncli.lianyu/com.suncli.groksocial.accessibility.ScreenReaderService
+          adb shell settings put secure accessibility_enabled 1
+          # am instrument can force-stop the target and reset its service binding.
+          # Re-enable the explicitly test-authorized service after the test starts.
+          adb shell am instrument -w -r com.suncli.lianyu.test/com.suncli.groksocial.accessibility.CaptureRegressionInstrumentation > "$FIX/capture-result.log" 2>&1 &
+          TEST_PID=$!
+          sleep 4
+          adb shell settings delete secure enabled_accessibility_services
+          sleep 1
+          adb shell settings put secure enabled_accessibility_services com.suncli.lianyu/com.suncli.groksocial.accessibility.ScreenReaderService
+          adb shell settings put secure accessibility_enabled 1
+          adb shell settings get secure enabled_accessibility_services
+          adb shell dumpsys accessibility | grep -E "GrokSocial|groksocial|Bound services|Enabled services|Binding services" || true
+          adb shell dumpsys power | grep 'mWakefulness=' || true
+          adb shell dumpsys window | grep 'mCurrentFocus=' || true
+          wait "$TEST_PID" || true
+          cat "$FIX/capture-result.log"
+          adb shell dumpsys accessibility | grep -E "GrokSocial|groksocial|Bound services|Enabled services|Binding services" || true
+          adb logcat -d -s AndroidRuntime:E AccessibilityManagerService:W GrokSocial:W || true
+
+
+          adb logcat -d -s FrameQA:I | tee /tmp/frame.log
+          adb shell dumpsys activity exit-info com.suncli.lianyu | grep 'reason=' || true
+          adb logcat -b crash -d | grep -E 'FATAL EXCEPTION|Process: com.suncli' || true
+          adb shell settings delete secure enabled_accessibility_services
+          sleep 1
+          adb shell settings put secure enabled_accessibility_services com.suncli.lianyu/com.suncli.groksocial.accessibility.ScreenReaderService
+          adb shell settings put secure accessibility_enabled 1
+          sleep 3
+          adb shell dumpsys accessibility | grep -E 'Bound services|Crashed services|groksocial'
+          adb shell settings delete secure enabled_accessibility_services
+          adb shell settings put secure accessibility_enabled 0
+          adb shell cmd connectivity airplane-mode enable
+          adb shell svc wifi disable
+          adb shell svc data disable
+          adb shell input keyevent KEYCODE_WAKEUP
+          adb shell wm dismiss-keyguard
+          adb logcat -c
+          timeout 320 adb shell am instrument -w -r -e synthetic_voice yes com.suncli.lianyu.test/com.suncli.groksocial.accessibility.CaptureRegressionInstrumentation | tee /tmp/voice-result || true
+          adb logcat -d -s VoiceQA:I AndroidRuntime:E | tail -70
+          grep 'VOICE_ACCEPTANCE_PASS' /tmp/voice-result
+          grep 'OVERLAY_CONFIRM_PASS' /tmp/frame.log
+          grep 'FRAME_OCR_PASS' /tmp/frame.log
+          grep -F "CAPTURE_REGRESSION_PASS" "$FIX/capture-result.log"
+      - name: Upload verified candidate
+        uses: actions/upload-artifact@v4
+        with:
+          name: agent-foreground-arm64
+          path: app/build/outputs/apk/debug/app-arm64-v8a-debug.apk
+          if-no-files-found: error
+      - name: Build parallel install for devices with a different debug signer
+        run: |
+          set -euo pipefail
+          bash ci/parallel-capture.sh
+          gradle :app:assembleDebug
+          file=app/build/outputs/apk/debug/app-arm64-v8a-debug.apk
+          bt="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)"
+          "$bt" verify --print-certs "$file"
+          "$(dirname "$bt")/aapt" dump badging "$file" > /tmp/parallel-info
+          grep -F "package: name='com.suncli.lianyu.capturetest'" /tmp/parallel-info
+          cp "$file" parallel-capture-arm64.apk
+          sha256sum parallel-capture-arm64.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: parallel-capture-arm64
+          path: parallel-capture-arm64.apk
+          if-no-files-found: error

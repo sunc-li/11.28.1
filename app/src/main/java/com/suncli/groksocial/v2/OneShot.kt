@@ -3,31 +3,36 @@ package com.suncli.groksocial.v2
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import com.suncli.groksocial.accessibility.*
 
-/** One explicit user gesture, one frame, no saved transcript and no cloud path. */
+/** One explicit gesture, one foreground identity, no persisted approval. */
 object OneShot {
+    class Ticket(val target:FrameTarget,val area:ChatFrame.Area,val until:Long,
+        val callback:(ChatFrame.Result)->Unit)
     private val main=Handler(Looper.getMainLooper())
-    private var ticket=0L
-    private var until=0L
+    @Volatile private var pending:Ticket?=null
     private var claimed=false
-    private var result:((List<String>)->Unit)?=null
-    @Synchronized fun request(callback:(List<String>)->Unit) {
-        val id=++ticket
-        result=callback
-        claimed=false
-        until=SystemClock.elapsedRealtime()+2200
-        main.postDelayed({finish(id,emptyList())},6500)
+    @Synchronized fun request(target:FrameTarget,area:ChatFrame.Area,callback:(ChatFrame.Result)->Unit) {
+        val t=Ticket(target,area,SystemClock.elapsedRealtime()+7500,callback)
+        pending=t;claimed=false
+        CaptureTrace.frame="waiting"
+        main.postDelayed({finish(t,ChatFrame.Result("timeout"))},7500)
     }
-    @Synchronized fun claim():Long {
-        if(result==null||claimed||SystemClock.elapsedRealtime()>until)return 0
+    @Synchronized fun claim():Ticket? {
+        val t=pending ?: return null
+        if(claimed || SystemClock.elapsedRealtime()>t.until-4500)return null
         claimed=true
-        return ticket
+        return t
     }
-    @Synchronized fun stop(){ticket++;result=null}
-    @Synchronized fun finish(id:Long,values:List<String>){
-        if(id!=ticket)return
-        val callback=result?:return
-        result=null
-        main.post{if(ticket==id)callback(values)}
+    fun valid(t:Ticket)=pending===t && SystemClock.elapsedRealtime()<=t.until && ScreenReaderService.frameTarget()==t.target
+    @Synchronized fun stop(){pending=null}
+    fun finish(t:Ticket,result:ChatFrame.Result){
+        main.post {
+            if(pending!==t)return@post
+            val safe=if(result.rows.isEmpty() || valid(t))result else ChatFrame.Result("changed")
+            pending=null
+            CaptureTrace.frame="${safe.reason} rows=${safe.rows.size}"
+            t.callback(safe)
+        }
     }
 }
